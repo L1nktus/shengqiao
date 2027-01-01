@@ -9,6 +9,8 @@
 
 **Nintendo Switch 2** — The maintainer tested version 2.0.14 with a Switch 2 and confirmed that it connected and played audio normally.
 
+**2.0.15** LAN playback can follow the Mac’s default media output or stay pinned to a device. New installations follow the Mac. Upgrades keep saved choices. Only the Mac needs updating.
+
 **2.0.14** Check media boundaries and ignore stale volume controls. Remembered non-bonding devices can reconnect. When new pairing is disabled, a bonded device needs its existing key. Temporarily allow pairing if a device needs to pair again. Optional Windows update for multi-interface discovery.
 
 **2.0.13** Includes [@lxhtt’s contribution #1](https://github.com/L1nktus/shengqiao/pull/1) for AVRCP-first volume control and custom Bluetooth names. The Mac menu no longer attenuates Windows audio. Lower system volume before playback if you previously muted or reduced this slider. The Windows sender stays at 2.0.12a.
@@ -57,7 +59,7 @@
 
 Use a Mac as a Bluetooth audio receiver and play audio from Nintendo Switch / Switch 2 and other Bluetooth audio sources through the Mac's speakers.
 
-The project started with a simple need: a docked Switch 2 was connected to a monitor without speakers, and the user wanted to hear game audio through a Mac. The current version is **2.0.14**, with single-source Bluetooth playback and automatic takeover by a newly connected device.
+The project started with a simple need: a docked Switch 2 was connected to a monitor without speakers, and the user wanted to hear game audio through a Mac. The current version is **2.0.15**, with single-source Bluetooth playback and automatic takeover by a newly connected device.
 
 ## AI-assisted development and maintenance
 
@@ -92,7 +94,7 @@ Hover over the Bluetooth volume label to see the control connection and volume. 
 
 Use a trusted private IPv4 LAN with broadcast discovery and UDP 48572. On the Mac, choose 局域网设置 → 导出 Windows 配对包… to export a private pairing ZIP. This enables LAN reception, which remembers its setting. Allow local network access. Optionally enable 登录时启动声桥 under 局域网设置. Transfer the kit privately to your own Windows 10/11 x64 PC, extract all files, run Shengqiao.exe and confirm per-user installation and login startup. Delete the private ZIP and extracted files on both computers. Revoke the pairing on the Mac if the key leaks.
 
-The sender reconnects automatically and forwards the default playback mix including calls and notifications. It leaves local playback unchanged and does not open a microphone. Pause from the tray for private calls. LAN audio prefers an existing Multi-Output Device. Bluetooth uses the built-in speakers. System Bluetooth headphones are unavailable during Bluetooth reception. The Windows build is unsigned. Synthetic tests and local interoperability checks do not establish native Windows capture, latency or real device compatibility.
+The sender reconnects automatically and forwards the default playback mix including calls and notifications. It leaves local playback unchanged and does not open a microphone. Pause from the tray for private calls. Automatic LAN output follows macOS. A pinned output waits for reconnection if unavailable. Bluetooth uses the built-in speakers. System Bluetooth headphones are unavailable during Bluetooth reception. The Windows build is unsigned. Synthetic tests and local interoperability checks do not establish native Windows capture, latency or real device compatibility.
 
 ## Build
 

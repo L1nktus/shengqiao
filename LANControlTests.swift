@@ -85,18 +85,20 @@ struct LANTests {
         let speakers = LANOutput(id: 1, uid: "speaker", name: "内置", multi: false)
         let multi = LANOutput(id: 2, uid: "multi", name: "多输出设备", multi: true)
         let list = [speakers,multi]
-        precondition(LANOutput.select(list,saved:nil)?.id == 2)
-        precondition(LANOutput.select([speakers],saved:"multi") == nil)
-        precondition(LANOutput.select(list,saved:"speaker")?.id == 1)
-        precondition(LANOutput.select([speakers],saved:nil) == nil)
+        precondition(LANOutput.select(list,saved:nil,defaultID:1)?.uid == "speaker")
+        precondition(LANOutput.select(list,saved:nil,defaultID:2)?.uid == "multi")
+        precondition(LANOutput.select(list,saved:nil,defaultID:0) == nil)
+        precondition(LANOutput.select([speakers],saved:"multi",defaultID:1) == nil)
+        precondition(LANOutput.select(list,saved:"speaker",defaultID:2)?.id == 1)
+        precondition(LANOutput.select([speakers],saved:nil,defaultID:2) == nil)
         let report = LANMetrics.filtered(["Key": "private", "UID": "private", "Address": 42, "Unknown": 10,
                                           "Queue": 14.6, "Stalls": 2, "Gaps": 9, "Lost": "private"])
         precondition(report == ["Queue": 15, "Stalls": 2, "Gaps": 9])
         let live = LANOutput.available()
         print("Read-only output enumeration, multi-output present:", live.contains(where: { $0.multi }))
-        if let chosen = LANOutput.select(live,saved:nil) {
-            precondition(chosen.multi && chosen.uid.withCString { lookup($0) } == chosen.id)
-            print("PASS: GUI and receiver resolve the same multi-output device")
+        if let chosen = LANOutput.select(live,saved:nil,defaultID:LANOutput.defaultID()) {
+            precondition(chosen.uid.withCString { lookup($0) } == chosen.id)
+            print("PASS: GUI and receiver resolve the same default output")
         }
         precondition("test.missing-device".withCString { lookup($0) } == 0)
         let args = CommandLine.arguments
@@ -123,7 +125,16 @@ struct LANTests {
         let outputs = options.item(at:0)!.submenu!
         precondition(outputs.numberOfItems == 0)
         lan.menuNeedsUpdate(options)
-        precondition(live.isEmpty || outputs.numberOfItems > 0)
+        precondition(outputs.item(at:0)?.state == .on)
+        if let first = live.first {
+            outputs.performActionForItem(at: 2)
+            precondition(settings.string(forKey:"lan.output") == first.uid && outputs.item(at:0)?.state == .off)
+        }
+        settings.set("test.missing-device", forKey:"lan.output")
+        lan.menuNeedsUpdate(options)
+        precondition(outputs.item(at:2)?.state == .on && outputs.item(at:0)?.state == .off)
+        outputs.performActionForItem(at:0)
+        precondition(settings.string(forKey:"lan.output") == nil && outputs.item(at:0)?.state == .on)
         precondition(options.item(withTitle:"撤销 Windows 配对…")?.isEnabled == false)
         lan.shutdown()
         print("PASS: offline LAN menu, routing, unpaired launch and private export")

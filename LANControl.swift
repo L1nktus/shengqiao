@@ -38,10 +38,20 @@ struct LANOutput {
         }
     }
 
-    static func select(_ available: [LANOutput], saved: String?) -> LANOutput? {
+    // Follow media output, not the separate alert/sound-effects device.
+    static func defaultID() -> AudioDeviceID {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var id = AudioDeviceID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout.size(ofValue: id))
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address,
+                                         0, nil, &size, &id) == noErr else { return 0 }
+        return id
+    }
+
+    static func select(_ available: [LANOutput], saved: String?, defaultID: AudioDeviceID) -> LANOutput? {
         if let saved = saved { return available.first { $0.uid == saved } }
-        let multi = available.filter { $0.multi }
-        return multi.first { $0.name == "多输出设备" } ?? (multi.count == 1 ? multi.first : nil)
+        return available.first { defaultID != 0 && $0.id == defaultID }
     }
 }
 
@@ -110,6 +120,10 @@ final class LANControl: NSObject, NSMenuDelegate {
     private var sleeping = false
     private var retry = Date.distantPast
     private var routeListener: AudioObjectPropertyListenerBlock?
+    private var watchingDevices = false
+    private var watchingDefault = false
+    private var defaultOutput = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+        mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
     private var devices = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices,
         mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
     private let system = AudioObjectID(kAudioObjectSystemObject)
@@ -169,9 +183,9 @@ final class LANControl: NSObject, NSMenuDelegate {
             guard let self = self, !self.sleeping, self.task != nil else { return }
             self.updateRoute(LANOutput.available())
         }
-        if AudioObjectAddPropertyListenerBlock(system, &devices, .main, block) == noErr {
-            routeListener = block
-        }
+        routeListener = block
+        watchingDevices = AudioObjectAddPropertyListenerBlock(system, &devices, .main, block) == noErr
+        watchingDefault = AudioObjectAddPropertyListenerBlock(system, &defaultOutput, .main, block) == noErr
     }
     private func schedule(_ seconds: TimeInterval, watchdog: Bool = false) {
         timer?.invalidate()
@@ -205,21 +219,34 @@ final class LANControl: NSObject, NSMenuDelegate {
         let list = LANOutput.available()
         updateRoute(list)
         route.submenu?.removeAllItems()
+        let saved = settings.string(forKey: "lan.output")
+        let auto = NSMenuItem(title: "自动（跟随 Mac 输出）", action: #selector(followMac), keyEquivalent: "")
+        auto.target = self
+        auto.state = saved == nil ? .on : .off
+        route.submenu?.addItem(auto)
+        route.submenu?.addItem(.separator())
+        if saved != nil && selected == nil {
+            let missing = NSMenuItem(title: "已锁定 · 等待设备连接", action: nil, keyEquivalent: "")
+            missing.state = .on
+            route.submenu?.addItem(missing)
+        }
         for device in list {
             let item = NSMenuItem(title: device.name, action: #selector(choose(_:)), keyEquivalent: "")
             item.representedObject = device.uid; item.target = self
-            item.state = device.uid == selected?.uid ? .on : .off
+            item.state = device.uid == saved ? .on : .off
             route.submenu?.addItem(item)
         }
     }
-    private func updateRoute(_ list: [LANOutput]) {
+    private func updateRoute(_ list: [LANOutput], notify: Bool = true) {
         let old = selected
-        selected = LANOutput.select(list, saved: settings.string(forKey: "lan.output"))
-        if let device = selected, settings.string(forKey: "lan.output") == nil {
-            settings.set(device.uid, forKey: "lan.output")
-        }
-        route.title = "局域网输出 · " + (selected?.name ?? "请选择设备")
-        if selected?.id != old?.id || selected?.uid != old?.uid { send() }
+        let saved = settings.string(forKey: "lan.output")
+        selected = LANOutput.select(list, saved: saved, defaultID: saved == nil ? LANOutput.defaultID() : 0)
+        route.title = "局域网输出 · " + (saved == nil ? "自动 · " : "锁定 · ") + (selected?.name ?? "等待设备连接")
+        if notify, selected?.id != old?.id || selected?.uid != old?.uid { send() }
+    }
+    @objc private func followMac() {
+        settings.removeObject(forKey: "lan.output")
+        refreshMenu()
     }
     @objc private func choose(_ item: NSMenuItem) {
         guard let uid = item.representedObject as? String else { return }
@@ -342,7 +369,6 @@ final class LANControl: NSObject, NSMenuDelegate {
         if task?.isRunning == true { return }
         if Date() < retry { schedule(max(0.1, retry.timeIntervalSinceNow)); return }
         guard let resources = Bundle.main.resourceURL else { return }
-        updateRoute(LANOutput.available())
         retry = Date().addingTimeInterval(5)
         let process = Process(), input = Pipe(), output = Pipe()
         process.executableURL = resources.appendingPathComponent("lan-receiver")
@@ -356,6 +382,7 @@ final class LANControl: NSObject, NSMenuDelegate {
             // A blocked helper must never stall the Bluetooth menu or shutdown.
             _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
             observeOutputs()
+            updateRoute(LANOutput.available(), notify: false)
             schedule(12, watchdog: true)
             display("waiting", "正在等待 Windows…")
             send(secret)
@@ -392,7 +419,7 @@ final class LANControl: NSObject, NSMenuDelegate {
     private func receive(_ msg: [String: Any]) {
         let opened = msg["OutputOpen"] as? Bool == true
         schedule(opened ? 12 : 45, watchdog: true)
-        if routeListener == nil && !opened {
+        if !watchingDevices || (!watchingDefault && settings.string(forKey: "lan.output") == nil) {
             updateRoute(LANOutput.available())
             guard task != nil else { return } // a failed send already scheduled a retry
         }
@@ -446,7 +473,10 @@ final class LANControl: NSObject, NSMenuDelegate {
         metrics.removeAll()
         timer?.invalidate(); timer = nil
         if let listener = routeListener {
-            AudioObjectRemovePropertyListenerBlock(system, &devices, .main, listener)
+            if watchingDevices { AudioObjectRemovePropertyListenerBlock(system, &devices, .main, listener) }
+            if watchingDefault { AudioObjectRemovePropertyListenerBlock(system, &defaultOutput, .main, listener) }
+            watchingDevices = false
+            watchingDefault = false
             routeListener = nil
         }
         try? writer?.close(); writer = nil

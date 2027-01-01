@@ -69,8 +69,8 @@ for name in ['LICENSE','GO-LICENSE.txt','BTSTACK-LICENSE.txt', 'PORTAUDIO-LICENS
 info = {
     'CFBundleExecutable': 'BluetoothMixer', 'CFBundleIdentifier': 'local.codex.BluetoothMixer',
     'CFBundleName': '声桥', 'CFBundleDisplayName': '声桥',
-    'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': '2.0.14',
-    'CFBundleVersion': '215', 'LSUIElement': True, 'LSMinimumSystemVersion': '14.0',
+    'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': '2.0.15',
+    'CFBundleVersion': '216', 'LSUIElement': True, 'LSMinimumSystemVersion': '14.0',
     'NSLocalNetworkUsageDescription': '接收已配对 Windows 电脑通过局域网发送的声音。',
     'NSBluetoothAlwaysUsageDescription': '将 Mac 内置蓝牙用作音频接收端，播放一台已连接设备的声音。',
     'NSHighResolutionCapable': True,
