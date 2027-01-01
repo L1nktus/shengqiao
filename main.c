@@ -2,6 +2,7 @@
 #include "btstack_run_loop_posix.h"
 #include "pair_store.h"
 #include "receiver.h"
+#include "timing.h"
 #include <CoreAudio/CoreAudio.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <errno.h>
@@ -107,6 +108,8 @@ int main(int argc,char **argv) {
     btstack_memory_init();btstack_run_loop_init(btstack_run_loop_posix_get_instance());
     hci_init(hci_transport_skywalk_instance(),NULL);hci_set_link_key_db(pair_store_instance());
     events.callback=state_event;hci_add_event_handler(&events);
+    const char *allow=getenv("SHENGQIAO_ALLOW_PAIRING");
+    receiver_initial_pairing(allow && !strcmp(allow,"1"));
     if(receiver_init(speaker_name))return 3;
     fcntl(STDIN_FILENO,F_SETFL,fcntl(STDIN_FILENO,F_GETFL)|O_NONBLOCK);
     btstack_run_loop_set_data_source_fd(&control,STDIN_FILENO);
@@ -118,5 +121,6 @@ int main(int argc,char **argv) {
     btstack_run_loop_set_timer_handler(&ticker,tick);btstack_run_loop_set_timer(&ticker,100);btstack_run_loop_add_timer(&ticker);
     last_ping=btstack_run_loop_get_time_ms();hci_power_control(HCI_POWER_ON);btstack_run_loop_execute();
     hci_close();receiver_shutdown();
+    if(timing_save(argv[3]))puts("{\"event\":\"timing_saved\"}");
     puts("{\"event\":\"backend_stopped\"}");return ready?0:3;
 }

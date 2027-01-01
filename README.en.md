@@ -1,10 +1,50 @@
 # 声桥 — Shengqiao
 
+**2.0.12a** On an already paired PC, exit the tray app and run Shengqiao-Update-2.0.12a.exe from the standalone update. Pairing and login settings are preserved. The sender folds side and rear channels into stereo for both speakers and headphones. Updating only the Mac cannot recover channels discarded by an older sender.
+
+**2.0.12** A damaged Bluetooth trust list now triggers a warning. New pairing stays under your control. With reception off, use 蓝牙设置 → 管理已记住的设备 to reset damaged files after confirmation. If shutdown times out, the menu stops waiting and asks you to check system Bluetooth. Mac update only.
+
+**2.0.11** Protect the app from broken or stalled Bluetooth control pipes. With Bluetooth reception off, open 蓝牙设置 → 管理已记住的设备 to forget one or all devices. The trusted count is consistent. LAN settings offer a permission repair for an otherwise valid local Windows pairing file. Mac update only.
+
+**2.0.10** Bluetooth and LAN switches now occupy the first two rows of the Mac menu. Click anywhere on a row to toggle it. Fixed stale LAN playback status after a receiver exit and stale volume when a Bluetooth connection ID is reused. Mac update only.
+
+**2.0.9** Keep more late Bluetooth audio during repeated stalls. Improve slow output starts, short packet losses and recurring LAN pauses. Mac update only. [Tests and trade-offs (Chinese)](docs/technical-notes.md)
+
+**2.0.8** At 48 kHz, Bluetooth can bridge short gaps and temporarily buffer more audio after repeated stalls. LAN retains recent burst information during recovery. Mac update only. [Tests and latency trade-offs (Chinese)](docs/technical-notes.md)
+
+**2.0.7** The Mac predicts sustained periodic audio during LAN gaps and keeps extra headroom for changing content. No Windows update is needed. [Simulation results and limitations (Chinese)](docs/technical-notes.md)
+
+**2.0.6** The Mac keeps extra headroom after intermittent LAN stalls and can bridge up to 48 ms of stable audio. No Windows update is needed. [Simulation results (Chinese)](docs/technical-notes.md)
+
+**2.0.5** The Mac retains extra LAN playback headroom for longer after an isolated large delivery gap. Bluetooth is unchanged. No Windows update is required. [Simulation results (Chinese)](docs/technical-notes.md)
+
+**2.0.4** Bluetooth playback keeps its 32 ms startup threshold and allows up to 2 ms of additional headroom at moderate jitter. LAN behavior is unchanged from 2.0.3. No Windows update is needed. [Results (Chinese)](docs/technical-notes.md)
+
+**2.0.3** Bluetooth controls now appear above Windows. LAN playback adapts to repeated bursts and allows reordered packets to catch up when enough audio remains. Bluetooth keeps its 32 ms startup threshold and softens abrupt gaps. Only the Mac needs updating. [Tests and trade-offs (Chinese)](docs/technical-notes.md)
+
+**2.0.2** LAN playback now smooths brief gaps and raises the buffer during bursts of jitter. It eases back down when delivery stabilizes. Hover over the LAN status to see stalls and concealment time. Only the Mac needs updating. [Test results and limits (Chinese)](docs/technical-notes.md)
+
+**2.0.1** The filled menu icon is reserved for Bluetooth reception. LAN playback opens the audio output on sound and releases it after three seconds of digital silence. Larger callbacks above 480 frames start sooner in synthetic tests. The Windows executable remains unchanged.
+
+**2.0.0** Play Windows LAN audio and one Bluetooth source at the same time. Each path has its own volume, output and on/off control.
+
+**1.1.5** Startup still uses 32 ms. With 120-frame output the mixer adapts to fluctuations in buffered audio and gradually corrects clock drift. The 480-frame fallback retains the previous controller.
+
+**1.1.4** Improved resampling precision. When the queue runs low, the mixer checks for new audio every 2.5 ms with 120-frame output. The startup target remains 32 ms.
+
+**1.1.3** The default buffer target and lower limit are now 32 ms.
+
+**1.1.2** records local arrival timing and compares buffers offline after a confirmed stop. No audio is saved.
+
+**1.1.1** keeps the 480-frame render cadence and submits 120-frame output slices. Failed opens or starts retry at 480 frames. See the technical notes for limitations.
+
+**1.1.0** uses a preallocated audio queue. Stable playback reduces excess buffering gradually. Run `./verify.sh` after building to test with simulated devices only.
+
 [简体中文](README.md) | **English**
 
 Use a Mac as a Bluetooth audio receiver and play audio from Nintendo Switch / Switch 2 and other Bluetooth audio sources through the Mac's speakers.
 
-The project started with a simple need: a docked Switch 2 was connected to a monitor without speakers, and the user wanted to hear game audio through a Mac. The current version is **1.0.7**, with single-source playback and automatic takeover by a newly connected device.
+The project started with a simple need: a docked Switch 2 was connected to a monitor without speakers, and the user wanted to hear game audio through a Mac. The current version is **2.0.12a**, with single-source Bluetooth playback and automatic takeover by a newly connected device.
 
 ## AI-assisted development and maintenance
 
@@ -16,22 +56,28 @@ This is a personal-use project. Professional human auditing, ongoing maintenance
 
 **Experimental software developed and used on macOS 27 with an M4 MacBook Pro, relying on private macOS Skywalk Bluetooth interfaces.** Actual validation is limited to that environment. Compatibility with other macOS versions, chips, and future updates is unconfirmed.
 
-While receiving, the supervisor temporarily takes over the Mac's built-in Bluetooth controller. This may affect system Bluetooth devices such as headphones, mice, and keyboards. It attempts to restore the previous state when reception stops. **This is not an ordinary player that leaves system Bluetooth unaffected.** The project does not change SIP, install kernel patches, or unload system Bluetooth services. Building and synthetic tests do not take over Bluetooth; real reception requires macOS Bluetooth permission.
+While receiving Bluetooth audio, the supervisor temporarily takes over the Mac's built-in Bluetooth controller. This may affect system Bluetooth devices such as headphones, mice, and keyboards. It attempts to restore the previous state when reception stops. **This is not an ordinary player that leaves system Bluetooth unaffected.** The project does not change SIP, install kernel patches, or unload system Bluetooth services. Building and synthetic tests do not take over Bluetooth; real reception requires macOS Bluetooth permission.
 
 Dependencies include BTstack under personal/noncommercial terms. See the license section below: the entire repository must not be treated as uniformly MIT-licensed or unrestricted for commercial use.
 
 ## Features
 
-- A menu bar control for receiving SBC / A2DP audio.
-- Single-source playback: a newly connected device replaces the previous audio source without requiring a manual disconnect on the Mac.
+- A menu bar control for receiving SBC / A2DP audio. By default, system Bluetooth is restored 20 seconds after the last audio source disconnects. This option can be turned off in the menu.
+- Single-source Bluetooth playback: a newly connected device replaces the previous audio source without requiring a manual disconnect on the Mac.
 - Volume, mute, device aliases, and an “Allow new device pairing” option. Trusted devices can reauthenticate when new pairing is disabled.
 - Local control commands for an existing SSH / iOS Shortcuts setup. The app does not enable SSH or configure credentials automatically.
 
-Normal app launch starts with reception off. The controller is taken over only after the user explicitly enables reception. The Mac must remain awake. Publishing this source does not change reception or system settings on the original machine.
+Normal app launch starts with Bluetooth reception off. The controller is taken over only after the user explicitly enables reception. The Mac must remain awake. Publishing this source does not change reception or system settings on the original machine.
+
+## Windows audio
+
+Use a trusted private IPv4 LAN with broadcast discovery and UDP 48572. On the Mac, choose 局域网设置 → 导出 Windows 配对包… to export a private pairing ZIP. This enables LAN reception, which remembers its setting. Allow local network access. Optionally enable 登录时启动声桥 under 局域网设置. Transfer the kit privately to your own Windows 10/11 x64 PC, extract all files, run Shengqiao.exe and confirm per-user installation and login startup. Delete the private ZIP and extracted files on both computers. Revoke the pairing on the Mac if the key leaks.
+
+The sender reconnects automatically and forwards the default playback mix including calls and notifications. It leaves local playback unchanged and does not open a microphone. Pause from the tray for private calls. LAN audio prefers an existing Multi-Output Device. Bluetooth uses the built-in speakers. System Bluetooth headphones are unavailable during Bluetooth reception. The Windows build is unsigned. Synthetic tests and local interoperability checks do not establish native Windows capture, latency or real device compatibility.
 
 ## Build
 
-The actual development and use environment is **macOS 27 on Apple Silicon (M4)**. Building also requires Xcode Command Line Tools, CMake 3.20+, and Python 3. The repository includes a pinned BTstack source subset and a prebuilt arm64 PortAudio 19.7.0 library. That library is a dependency, not pairing data or a personal runtime file.
+The actual development and use environment is **macOS 27 on Apple Silicon (M4)**. Building also requires Xcode Command Line Tools, CMake 3.20+, Python 3 and Go 1.25+. The repository includes a pinned BTstack source subset and a prebuilt arm64 PortAudio 19.7.0 library. That library is a dependency, not pairing data or a personal runtime file.
 
 The `14.0` values in the build scripts and app metadata are configured minimum deployment targets, not the development OS version or a verified minimum runtime version. The bundled PortAudio library separately declares a minimum OS version of `26.0`; this does not establish that the complete app works on macOS 26. **The documented real-world use is on macOS 27. Compatibility with macOS 14–26 has not been verified.**
 
@@ -63,7 +109,7 @@ Through an existing SSH connection as the same logged-in Mac user, run:
 "/Applications/声桥.app/Contents/MacOS/btmixctl" toggle
 ```
 
-The client also supports `on` and `off`. Credentials remain in the user's own SSH / Shortcuts configuration and must not be committed. The control interface uses a same-user Unix socket; it does not add a TCP listener.
+These controls affect Bluetooth only. The client also supports `on` and `off`. Credentials remain in the user's own SSH / Shortcuts configuration and must not be committed. The control interface uses a same-user Unix socket; it does not add a TCP listener.
 
 ## Licenses and upstream sources
 
@@ -71,6 +117,7 @@ Original project code is covered by [MIT](LICENSE). **Third-party code and deriv
 
 - [BTstack](https://github.com/bluekitchen/btstack), pinned to commit `51e11ce3692abfe31b4ee3d66cffdeb1ae1626f2`: the [included license](BTSTACK-LICENSE.txt) restricts use to personal, noncommercial purposes; commercial use requires separate licensing arrangements. `sdp_server_trace.c` is derived from this version.
 - [PortAudio](https://www.portaudio.com/) 19.7.0: [copyright and license](PORTAUDIO-LICENSE.txt). An arm64 dynamic library is currently included.
+- LAN components include the Go runtime and standard library. See [Go license](GO-LICENSE.txt).
 - SBC codecs and related components: [notices](SBC-NOTICES.txt), [Apache 2.0 text](APACHE-2.0.txt), and the original source-file headers.
 - Pinned dependency versions are listed in [vendor/versions.json](vendor/versions.json). Other third-party notices remain in their source files. See also [license scope (Chinese)](LICENSES.md).
 

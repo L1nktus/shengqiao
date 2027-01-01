@@ -122,7 +122,7 @@ int main(int argc,char **argv) {
         guardian(engine,helper,argv[3],original,lease[0],input[0],output[1],events[1],lock);
     }
     close(lease[0]);close(input[0]);close(output[1]);close(events[1]);
-    double heartbeat=0;int shutdown=0,status=0,owner_done=0,output_open=1,events_open=1;
+    double heartbeat=0;int fallback_done=0,shutdown=0,status=0,owner_done=0,output_open=1,events_open=1;
     char command[4096];size_t command_size=0;
     char lines[2][16384];size_t line_sizes[2]={0,0};
     while(!owner_done||output_open||events_open) {
@@ -161,7 +161,8 @@ int main(int argc,char **argv) {
             else if(i==1)output_open=0;else events_open=0;
         }
         if(!owner_done&&waitpid(owner,&status,WNOHANG)==owner)owner_done=1;
-        if(owner_done&&!events_open&&(!WIFEXITED(status)||WEXITSTATUS(status)!=0)) {
+        if(owner_done&&!events_open&&!fallback_done&&(!WIFEXITED(status)||WEXITSTATUS(status)!=0)) {
+            fallback_done=1;
             if(input[1]>=0){close(input[1]);input[1]=-1;}
             power(helper,original?"on":"off");
         }

@@ -1,5 +1,6 @@
 #include "btstack.h"
 #include "mixer.h"
+#include "timing.h"
 #include "pair_store.h"
 #include "receiver.h"
 #include <stdio.h>
@@ -30,6 +31,7 @@ static endpoint *endpoints;
 static bd_addr_t requested_peer;
 static int requested_peer_valid;
 static uint16_t active_cid;
+static uint32_t connection_attempt;
 static const char *speaker_name;
 static int audio_open, accepting_pairing = 1;
 static unsigned master_volume = 100, gain = 100;
@@ -60,8 +62,10 @@ static void sync_volume(peer *p) {
 }
 static void pcm(int16_t *data,int frames,int channels,int rate,void *context) {
     endpoint *e=context;
-    if (e->source && e->playing && rate==(int)e->rate)
+    if (e->source && e->playing && rate==(int)e->rate) {
         mixer_source_push(e->source,data,(size_t)frames,(unsigned)channels);
+        timing_note(rate,frames);
+    }
 }
 static void close_unused_audio(void);
 /* A new peer takes over. Do not reject it because the previous ACL still exists:
@@ -69,7 +73,11 @@ static void close_unused_audio(void);
 static int accept_and_take_over(bd_addr_t address, hci_link_type_t type) {
     if (type != HCI_LINK_TYPE_ACL) return 0;
     if (!accepting_pairing && !pair_store_is_trusted(address)) return 0;
-    if (requested_peer_valid && !bd_addr_cmp(requested_peer,address)) return 1;
+    connection_attempt++;
+    if (requested_peer_valid && !bd_addr_cmp(requested_peer,address)) {
+        receiver_status();
+        return 1;
+    }
     bd_addr_copy(requested_peer,address);requested_peer_valid=1;active_cid=0;
     for (endpoint *e=endpoints;e;e=e->next) {
         e->playing=0;e->fragment_size=0;
@@ -84,6 +92,7 @@ static int accept_and_take_over(bd_addr_t address, hci_link_type_t type) {
             if(connection->con_handle!=HCI_CON_HANDLE_INVALID)gap_disconnect(connection->con_handle);
         }
     }
+    receiver_status();
     return 1;
 }
 static int create_endpoint(void) {
@@ -110,8 +119,8 @@ static void reset_endpoint(endpoint *e) {
     close_unused_audio();
 }
 void receiver_status(void) {
-    printf("{\"event\":\"sources\",\"paired\":%zu,\"clipped\":%llu,\"outputMs\":%.1f,\"outputUnderruns\":%llu,\"outputContentions\":%llu,\"sources\":[",
-        pair_store_trusted_count(),(unsigned long long)mixer_clipped_samples(),mixer_audio_latency_ms(),
+    printf("{\"event\":\"sources\",\"paired\":%zu,\"connectionAttempt\":%u,\"clipped\":%llu,\"outputMs\":%.1f,\"outputUnderruns\":%llu,\"outputContentions\":%llu,\"sources\":[",
+        pair_store_trusted_count(),(unsigned)connection_attempt,(unsigned long long)mixer_clipped_samples(),mixer_audio_latency_ms(),
         (unsigned long long)mixer_audio_underruns(),(unsigned long long)mixer_audio_contentions());
     int comma=0;
     for (peer *p=peers;p;p=p->next) {
@@ -119,10 +128,12 @@ void receiver_status(void) {
         endpoint *e=endpoint_for_cid(p->cid);
         mixer_source_statistics statistics;
         mixer_source_get_statistics(e?e->source:NULL,&statistics);
-        printf("%s{\"id\":%u,\"address\":\"%s\",\"playing\":%s,\"rate\":%u,\"volume\":%u,\"remote\":%u,\"bufferMs\":%.1f,\"peakBufferMs\":%.1f,\"underruns\":%llu,\"droppedFrames\":%llu,\"targetMs\":%u}",
+        printf("%s{\"id\":%u,\"address\":\"%s\",\"playing\":%s,\"rate\":%u,\"volume\":%u,\"remote\":%u,\"bufferMs\":%.1f,\"peakBufferMs\":%.1f,\"underruns\":%llu,\"droppedFrames\":%llu,\"targetMs\":%u,\"concealedMs\":%llu,\"unfilledMs\":%llu}",
             comma++?",":"",p->cid,bd_addr_to_str(p->address),e&&e->playing?"true":"false",e?e->rate:0,p->volume,p->remote,
             statistics.queued_ms,statistics.peak_queued_ms,(unsigned long long)statistics.underruns,
-            (unsigned long long)statistics.dropped_frames,statistics.target_ms);
+            (unsigned long long)statistics.dropped_frames,statistics.target_ms,
+            (unsigned long long)(statistics.concealed_frames/48),
+            (unsigned long long)(statistics.unfilled_frames/48));
     }
     puts("]}");
 }
@@ -180,7 +191,7 @@ static void a2dp_events(uint8_t type,uint16_t channel,uint8_t *packet,uint16_t s
             if(cid!=active_cid)break;
             e=endpoint_for_seid(a2dp_subevent_signaling_media_codec_sbc_configuration_get_local_seid(packet));
             if (!e) break;
-            e->cid=cid;e->rate=a2dp_subevent_signaling_media_codec_sbc_configuration_get_sampling_frequency(packet);
+            timing_break();e->cid=cid;e->rate=a2dp_subevent_signaling_media_codec_sbc_configuration_get_sampling_frequency(packet);
             if (e->source) mixer_source_rate(e->source,e->rate);
             else e->source=mixer_source_create(cid,e->rate);
             e->codec=btstack_sbc_decoder_bluedroid_init_instance(&e->decoder);
@@ -194,7 +205,7 @@ static void a2dp_events(uint8_t type,uint16_t channel,uint8_t *packet,uint16_t s
         case A2DP_SUBEVENT_STREAM_STARTED:
             e=endpoint_for_seid(a2dp_subevent_stream_started_get_local_seid(packet));
             if (!e || e->cid!=active_cid || !e->source) break;
-            e->playing=1;mixer_source_playing(e->source,1);
+            timing_break();e->playing=1;mixer_source_playing(e->source,1);
             if (!audio_open) {
                 int result=mixer_audio_open(speaker_name);
                 if (result) { puts("{\"event\":\"error\",\"message\":\"内置扬声器无法打开\"}");btstack_run_loop_trigger_exit();break; }
@@ -274,6 +285,7 @@ static void pairing_handler(uint8_t type,uint16_t channel,uint8_t *packet,uint16
     }
 }
 
+void receiver_initial_pairing(int enabled) { accepting_pairing=enabled!=0; }
 int receiver_init(const char *speaker) {
     gap_register_classic_connection_filter(accept_and_take_over);
     speaker_name=speaker;l2cap_init();sdp_init();a2dp_sink_init();avrcp_init();avrcp_controller_init();avrcp_target_init();
@@ -291,7 +303,7 @@ int receiver_init(const char *speaker) {
     const char *name="Mac Switch Speaker";memcpy(inquiry,uuids,sizeof(uuids));
     inquiry[sizeof(uuids)]=(uint8_t)strlen(name)+1;inquiry[sizeof(uuids)+1]=9;
     memcpy(inquiry+sizeof(uuids)+2,name,strlen(name));gap_set_extended_inquiry_response(inquiry);
-    gap_set_local_name(name);gap_set_class_of_device(0x240414);gap_discoverable_control(1);
+    gap_set_local_name(name);gap_set_class_of_device(0x240414);gap_discoverable_control(accepting_pairing);
     gap_set_default_link_policy_settings(LM_LINK_POLICY_ENABLE_ROLE_SWITCH|LM_LINK_POLICY_ENABLE_SNIFF_MODE);
     gap_ssp_set_auto_accept(0);
     gap_set_allow_role_switch(true);gap_ssp_set_io_capability(SSP_IO_CAPABILITY_NO_INPUT_NO_OUTPUT);
@@ -301,7 +313,7 @@ int receiver_init(const char *speaker) {
 void receiver_command(const char *command) {
     unsigned value,id;
     if(!strcmp(command,"FLUSH")) {
-        mixer_flush();
+        timing_break();mixer_flush();
         for(endpoint *e=endpoints;e;e=e->next)e->fragment_size=0;
         puts("{\"event\":\"buffer_refreshed\"}");receiver_status();
     } else if(sscanf(command,"MASTER %u",&value)==1 && value<=100)master_volume=value;

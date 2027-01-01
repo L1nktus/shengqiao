@@ -44,8 +44,9 @@ int main(int argc,char **argv){
     assert(argc==2);assert(pair_store_init(argv[1])==0);
     btstack_memory_init();btstack_run_loop_init(btstack_run_loop_posix_get_instance());hci_init(&transport,NULL);
     hci_set_link_key_db(pair_store_instance());pair_store_instance()->set_local_bd_addr(local);
+    receiver_initial_pairing(0);
     assert(receiver_init("synthetic speaker")==0);pairing_test_working();
-    receiver_command("PAIRING 0");request(a);
+    request(a); /* before first UI command */
     assert(!hci_connection_for_bd_addr_and_type(a,BD_ADDR_TYPE_ACL));
     receiver_command("PAIRING 1");request(a);connected(a,0x41);confirm(a,0x042c);
     paired(a,ERROR_CODE_AUTHENTICATION_FAILURE);assert(!pair_store_is_trusted(a));

@@ -23,7 +23,7 @@ static const uint8_t magic[8] = {'B','T','P','A','I','R','0','1'};
 
 static void error(void) {
     healthy = 0;
-    puts("{\"event\":\"error\",\"message\":\"配对记录无法读写；原文件已保留\"}");
+    puts("{\"event\":\"error\",\"code\":\"pair_store\",\"message\":\"配对记录不可用，请管理已记住的设备\"}");
 }
 
 int pair_store_init(const char *directory) {
@@ -151,7 +151,7 @@ static int trust_contains(const bd_addr_t address) {
 }
 static void trust_error(void) {
     trust_healthy=0;
-    puts("{\"event\":\"error\",\"message\":\"设备信任名单无法读写；原文件已保留，请暂时允许新设备配对\"}");
+    puts("{\"event\":\"trust_warning\",\"message\":\"信任名单不可用，可临时允许新设备配对；关闭接收后请管理已记住的设备\"}");
 }
 static void load_trusted(void) {
     free(trusted);trusted=NULL;trusted_count=0;trust_healthy=1;

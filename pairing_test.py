@@ -7,7 +7,7 @@ import tempfile
 
 build=Path(sys.argv[1]).resolve()
 def store(folder,operation):
-    subprocess.run([str(build/'pair-store-test'),str(folder),operation],check=True)
+    return subprocess.run([str(build/'pair-store-test'),str(folder),operation],check=True,stdout=subprocess.PIPE).stdout
 with tempfile.TemporaryDirectory(prefix='shengqiao-trust-test-') as tmp:
     root=Path(tmp)
     subprocess.run([str(build/'receiver-pairing-test'),str(root/'receiver')],check=True)
@@ -25,7 +25,9 @@ with tempfile.TemporaryDirectory(prefix='shengqiao-trust-test-') as tmp:
     assert no_bond.stat().st_mode&0o777==0o700
     store(no_bond,'trust-only');assert sidecar.stat().st_size==14
     sidecar.write_bytes(b'corrupt synthetic data')
-    store(no_bond,'untrusted');assert sidecar.read_bytes()==b'corrupt synthetic data'
+    warning=store(no_bond,'untrusted')
+    assert b'"event":"trust_warning"' in warning and b'"event":"error"' not in warning
+    assert sidecar.read_bytes()==b'corrupt synthetic data'
     symlink=root/'symlink';symlink.mkdir()
     victim=root/'victim';victim.write_bytes(b'do not touch')
     (symlink/'pairings-010203040506.bin.trusted').symlink_to(victim)

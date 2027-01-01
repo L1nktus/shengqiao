@@ -16,14 +16,151 @@ final class OutputLines {
     }
 }
 
+// Both receiver rows forward their actions through the original menu item.
+// The switch is the accessible control. The rest of the row is its hit area.
+final class ReceiverRow: NSView {
+    enum Kind { case bluetooth, lan }
+    private let kind: Kind
+    private let title = NSTextField(labelWithString: "")
+    private let detail = NSTextField(labelWithString: "")
+    let control = NSSwitch()
+    private let hitArea = NSButton()
+    private weak var item: NSMenuItem?
+    private var hovered = false
+    private var on = false
+    private var warning = false
+
+    init(_ kind: Kind) {
+        self.kind = kind
+        super.init(frame: NSRect(x: 0, y: 0, width: 320, height: 60))
+        autoresizingMask = [.width]
+        title.font = .systemFont(ofSize: 15, weight: .semibold)
+        detail.font = .systemFont(ofSize: 12)
+        detail.textColor = .secondaryLabelColor
+        control.sizeToFit()
+        control.frame.origin = NSPoint(x: bounds.width - 16 - control.frame.width,
+                                       y: floor((bounds.height - control.frame.height) / 2))
+        control.autoresizingMask = [.minXMargin]
+        let textWidth = control.frame.minX - 64 - 8
+        title.frame = NSRect(x: 64, y: 30, width: textWidth, height: 21)
+        detail.frame = NSRect(x: 64, y: 10, width: textWidth, height: 18)
+        for label in [title, detail] {
+            label.autoresizingMask = [.width]
+            label.lineBreakMode = .byTruncatingTail
+            label.setAccessibilityElement(false)
+            addSubview(label)
+        }
+        hitArea.frame = bounds
+        hitArea.autoresizingMask = [.width, .height]
+        hitArea.isTransparent = true
+        hitArea.setAccessibilityElement(false)
+        hitArea.focusRingType = .none
+        for button: NSControl in [hitArea, control] {
+            button.target = self
+            button.action = #selector(activate)
+            addSubview(button)
+        }
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited],
+                                       owner: self, userInfo: nil))
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func attach(to item: NSMenuItem) {
+        self.item = item
+        item.view = self
+        title.stringValue = item.title
+        control.setAccessibilityLabel(item.title)
+    }
+
+    func update(on: Bool, status: String, enabled: Bool = true, warning: Bool = false) {
+        let state: NSControl.StateValue = on ? .on : .off
+        if item?.state != state { item?.state = state }
+        if control.state != state { control.state = state }
+        if enabled != control.isEnabled {
+            item?.isEnabled = enabled
+            control.isEnabled = enabled
+            hitArea.isEnabled = enabled
+            alphaValue = enabled ? 1 : 0.65
+        }
+        if on != self.on || warning != self.warning {
+            self.on = on
+            self.warning = warning
+            detail.textColor = warning ? .systemRed : .secondaryLabelColor
+            needsDisplay = true
+        }
+        if detail.stringValue != status {
+            detail.stringValue = status
+            control.setAccessibilityHelp(status)
+        }
+    }
+
+    @objc private func activate() {
+        guard let item = item, let menu = item.menu, item.isEnabled else { return }
+        // The controller owns the state even when pairing or permission is cancelled.
+        control.state = item.state
+        let index = menu.index(of: item)
+        guard index >= 0 else { return }
+        menu.cancelTrackingWithoutAnimation()
+        menu.performActionForItem(at: index)
+    }
+
+    override var acceptsFirstResponder: Bool { control.isEnabled }
+    override func keyDown(with event: NSEvent) {
+        // A custom NSMenuItem view handles Return, keypad Enter and Space itself.
+        if let key = event.charactersIgnoringModifiers, ["\r", "\u{3}", " "].contains(key),
+           event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
+            if !event.isARepeat { activate() }
+        } else {
+            super.keyDown(with: event)
+        }
+    }
+    override func mouseEntered(with event: NSEvent) { hovered = true; needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { hovered = false; needsDisplay = true }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        hovered = false
+        needsDisplay = true
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        if (hovered || item?.isHighlighted == true) && control.isEnabled {
+            NSColor.labelColor.withAlphaComponent(0.08).setFill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 6, dy: 1), xRadius: 12, yRadius: 12).fill()
+        }
+        let tint: NSColor = kind == .bluetooth ? .systemBlue : .systemTeal
+        let circle = NSRect(x: 16, y: 12, width: 36, height: 36)
+        let ink: NSColor = on ? .white : tint
+        (on ? (kind == .bluetooth ? NSColor.systemBlue : NSColor(srgbRed: 0.0, green: 0.53, blue: 0.56, alpha: 1))
+            : tint.withAlphaComponent(0.14)).setFill()
+        NSBezierPath(ovalIn: circle).fill()
+        ink.setStroke()
+        let mark = NSBezierPath()
+        mark.lineWidth = 2
+        mark.lineCapStyle = .round
+        mark.lineJoinStyle = .round
+        if kind == .bluetooth {
+            mark.move(to: NSPoint(x: 28, y: 36))
+            for p in [(40,25),(34,20),(34,40),(40,35),(28,24)] {
+                mark.line(to: NSPoint(x: p.0, y: p.1))
+            }
+        } else {
+            mark.appendRoundedRect(NSRect(x: 24, y: 25, width: 20, height: 14), xRadius: 2.5, yRadius: 2.5)
+            mark.move(to: NSPoint(x: 34, y: 25)); mark.line(to: NSPoint(x: 34, y: 21))
+            mark.move(to: NSPoint(x: 30, y: 21)); mark.line(to: NSPoint(x: 38, y: 21))
+        }
+        mark.stroke()
+    }
+}
+
 final class SliderRow: NSView {
     let slider: NSSlider
+    let label = NSTextField(labelWithString: "")
     let valueLabel = NSTextField(labelWithString: "")
     var changed: ((Double) -> Void)?
     init(title: String, minimum: Double, maximum: Double, value: Double, width: CGFloat = 320) {
         slider = NSSlider(value: value, minValue: minimum, maxValue: maximum, target: nil, action: nil)
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: 56))
-        let label = NSTextField(labelWithString: title)
+        label.stringValue = title
+        label.lineBreakMode = .byTruncatingTail
         label.font = .systemFont(ofSize: 12, weight: .medium)
         label.frame = NSRect(x: 16, y: 32, width: width - 100, height: 18)
         valueLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
@@ -36,30 +173,32 @@ final class SliderRow: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
     func update(_ value: Double) {
-        slider.doubleValue = value; valueLabel.stringValue = "\(Int(value.rounded()))%"
+        if slider.doubleValue != value { slider.doubleValue = value }
+        let text = "\(Int(value.rounded()))%"
+        if valueLabel.stringValue != text { valueLabel.stringValue = text }
     }
     @objc private func slid() { update(slider.doubleValue); changed?(slider.doubleValue) }
 }
 
 final class BluetoothMixerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, CBCentralManagerDelegate {
     private let settings = UserDefaults.standard
+    private lazy var lan = LANControl(settings: settings, support: support)
     private var statusItem: NSStatusItem!
     private let menu = NSMenu()
-    private let statusLabel = NSMenuItem(title: "接收已关闭", action: nil, keyEquivalent: "")
-    private let toggleItem = NSMenuItem(title: "开启音频接收", action: #selector(toggle), keyEquivalent: "")
-    private let refreshItem = NSMenuItem(title: "刷新音频缓冲", action: #selector(refreshBuffers), keyEquivalent: "")
+    private let bluetoothRow = ReceiverRow(.bluetooth)
+    private let toggleItem = NSMenuItem(title: "蓝牙接收", action: #selector(toggle), keyEquivalent: "")
+    private let refreshItem = NSMenuItem(title: "刷新蓝牙音频缓冲", action: #selector(refreshBuffers), keyEquivalent: "")
     private let pairedItem = NSMenuItem(title: "已记住 0 台设备", action: nil, keyEquivalent: "")
-    private let pairingItem = NSMenuItem(title: "允许新设备配对", action: #selector(togglePairing), keyEquivalent: "")
-    private let sourcesMarker = NSMenuItem(title: "当前音源", action: nil, keyEquivalent: "")
-    private let noSources = NSMenuItem(title: "暂无连接 · 新设备连接后自动接管", action: nil, keyEquivalent: "")
-    private let master = SliderRow(title: "总音量", minimum: 0, maximum: 100, value: 100)
-    private let gain = SliderRow(title: "放大增益", minimum: 100, maximum: 400, value: 100)
+    private let manageItem = NSMenuItem(title: "管理已记住的设备…", action: #selector(manageDevices), keyEquivalent: "")
+    private let pairingItem = NSMenuItem(title: "允许新蓝牙设备配对", action: #selector(togglePairing), keyEquivalent: "")
+    private let autoStopItem = NSMenuItem(title: "断开后自动关闭蓝牙接收", action: #selector(toggleAutoStop), keyEquivalent: "")
+    private let renameItem = NSMenuItem(title: "设置音源备注…", action: #selector(renameSource), keyEquivalent: "")
+    private let volumeSection = NSMenuItem.separator()
     private var sourceItems: [NSMenuItem] = []
     private var sourceRows: [Int: SliderRow] = [:]
-    private var sourceLabels: [Int: NSTextField] = [:]
     private var sources: [[String: Any]] = []
     private var sourceVolumes: [String: Double] = [:]
-    private var appliedSources = Set<Int>()
+    private var appliedSources = [Int: String]()
     private var runner: Process?
     private var input: FileHandle?
     private let receiving = ReceivingControl()
@@ -68,10 +207,80 @@ final class BluetoothMixerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, 
     private var permissionPending = false
     private var phase: String { receiving.phase.rawValue }
     private var lastError: String?
+    private var recordError: String?
+    private var trustWarning: String?
+    private var cancelReader: DispatchSemaphore?
+    private static let stopTimeout: TimeInterval = 25
+    private static let killGrace: TimeInterval = 2
     private var quitting = false
     private var ready = false
     private var pairing = true
     private var logHandle: FileHandle?
+    private var replayTask: Process?
+    private var timingSaved = false
+    private func cancelReplay() {
+        if let task = replayTask, task.isRunning { task.terminate() }
+        replayTask = nil
+    }
+    private func compareTiming() {
+        guard timingSaved, restored, !quitting, lastError == nil,
+              runner == nil, receiving.phase == .off, let resources = Bundle.main.resourceURL else { return }
+        let task = Process()
+        task.executableURL = resources.appendingPathComponent("timing-replay")
+        task.arguments = [support.path]
+        task.qualityOfService = .background
+        task.standardInput = FileHandle.nullDevice
+        task.standardOutput = FileHandle.nullDevice
+        task.standardError = FileHandle.nullDevice
+        do { try task.run(); replayTask = task } catch { replayTask = nil }
+    }
+    private var restored = false
+    private var lastSummary = -Double.infinity
+    private var summaryKey = ""
+    private let logClock = ISO8601DateFormatter()
+    private var shownSymbol = ""
+    private var shownSummary = ""
+    private func appendLog(_ line: String) {
+        guard let handle = logHandle else { return }
+        let bytes = Data((line + "\n").utf8)
+        do {
+            if try handle.offset() + UInt64(bytes.count) >= 4 * 1024 * 1024 {
+                let file = logs.appendingPathComponent("receiver.log")
+                let previous = logs.appendingPathComponent("receiver.previous.log")
+                try handle.close()
+                try? FileManager.default.removeItem(at: previous)
+                try FileManager.default.moveItem(at: file, to: previous)
+                guard FileManager.default.createFile(atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600]) else { return }
+                logHandle = try FileHandle(forWritingTo: file)
+            }
+            try logHandle?.write(contentsOf: bytes)
+        } catch { logHandle = nil }
+    }
+    private static let sourceFields: Set<String> = ["id", "bufferMs", "peakBufferMs", "underruns", "playing",
+        "rate", "volume", "remote", "droppedFrames", "targetMs", "concealedMs", "unfilledMs"]
+    private func logEvent(_ object: [String: Any]) {
+        guard let event = object["event"] as? String else { return }
+        var safe = object
+        if event == "sources" {
+            let peers = object["sources"] as? [[String: Any]] ?? []
+            // A change of buffer target alone is routine. Record transitions
+            // and actual failures immediately, then sample steady state.
+            let key = peers.map { "\($0["id"] ?? 0)/\($0["playing"] ?? false)/\($0["underruns"] ?? 0)/\($0["droppedFrames"] ?? 0)" }.joined()
+                + "/\(object["outputUnderruns"] ?? 0)"
+            let now = ProcessInfo.processInfo.systemUptime
+            guard key != summaryKey || now - lastSummary >= (peers.isEmpty ? 120 : 30) else { return }
+            lastSummary = now; summaryKey = key
+            safe = ["event": event, "time": logClock.string(from: Date())]
+            for name in ["clipped", "connectionAttempt", "outputMs", "outputUnderruns", "paired", "outputContentions"] {
+                safe[name] = object[name] as? NSNumber
+            }
+            safe["sources"] = peers.map { peer in
+                peer.filter { Self.sourceFields.contains($0.key) && $0.value is NSNumber }
+            }
+        }
+        if let bytes = try? JSONSerialization.data(withJSONObject: safe),
+           let line = String(data: bytes, encoding: .utf8) { appendLog(line) }
+    }
     private let ioQueue = DispatchQueue(label: "BluetoothMixer.output")
     private var sessionID = UUID()
     private var statusTimer: Timer?
@@ -98,14 +307,11 @@ final class BluetoothMixerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, 
             if !FileManager.default.fileExists(atPath: file.path) { FileManager.default.createFile(atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600]) }
             logHandle = try FileHandle(forWritingTo: file); try logHandle?.seekToEnd()
         } catch { lastError = "无法打开应用数据目录：\(error.localizedDescription)" }
-        let volume = settings.object(forKey: "master") == nil ? 100 : settings.double(forKey: "master")
-        let boost = settings.object(forKey: "gain") == nil ? 100 : settings.double(forKey: "gain")
-        master.update(min(100, max(0, volume))); gain.update(min(400, max(100, boost)))
         pairing = settings.object(forKey: "pairing") == nil ? true : settings.bool(forKey: "pairing")
+        settings.register(defaults: ["autoStopOnDisconnect": true])
+        receiving.autoStopEnabled = settings.bool(forKey: "autoStopOnDisconnect")
         sourceVolumes = settings.dictionary(forKey: "sourceVolumes") as? [String: Double] ?? [:]
         pairedItem.title = "已记住 \(settings.integer(forKey: "pairedCount")) 台设备"
-        master.changed = { [weak self] value in self?.settings.set(value, forKey: "master"); self?.send("MASTER \(Int(value.rounded()))") }
-        gain.changed = { [weak self] value in self?.settings.set(value, forKey: "gain"); self?.send("GAIN \(Int(value.rounded()))") }
         buildMenu()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.menu = menu; updateStatus()
@@ -124,8 +330,11 @@ final class BluetoothMixerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, 
             if let issue = error as? POSIXError, issue.code == .EADDRINUSE {
                 NSApp.terminate(nil); return
             }
-            try? logHandle?.write(contentsOf: Data("CONTROL_SERVER_ERROR \(error.localizedDescription)\n".utf8))
+            appendLog("CONTROL_SERVER_ERROR \(error.localizedDescription)")
         }
+        lan.onChange = { [weak self] in self?.updateStatus() }
+        lan.onDiagnostic = { [weak self] in self?.logEvent($0) }
+        lan.start()
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(willSleep), name: NSWorkspace.willSleepNotification, object: nil)
         if CommandLine.arguments.contains("--resume-receive") {
             DispatchQueue.main.async { [weak self] in self?.receiving.request(true) }
@@ -133,107 +342,137 @@ final class BluetoothMixerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, 
     }
     private func buildMenu() {
         menu.delegate = self; menu.autoenablesItems = false
-        let header = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 53))
-        let title = NSTextField(labelWithString: "声桥")
-        title.font = .systemFont(ofSize: 16, weight: .semibold); title.frame = NSRect(x: 16, y: 25, width: 240, height: 22)
-        let subtitle = NSTextField(labelWithString: "Mac Switch Speaker  ·  1.0.7")
-        subtitle.font = .systemFont(ofSize: 11); subtitle.textColor = .secondaryLabelColor
-        subtitle.frame = NSRect(x: 16, y: 8, width: 280, height: 17)
-        header.addSubview(title); header.addSubview(subtitle)
-        let item = NSMenuItem(); item.view = header; menu.addItem(item)
-        statusLabel.isEnabled = false; menu.addItem(statusLabel)
-        toggleItem.target = self; menu.addItem(toggleItem)
-        let note = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 40))
-        let noteLabel = NSTextField(wrappingLabelWithString: "接收开启时，系统蓝牙耳机和键鼠会断开。声音从 Mac 内置扬声器播放。")
-        noteLabel.font = .systemFont(ofSize: 11); noteLabel.textColor = .secondaryLabelColor
-        noteLabel.frame = NSRect(x: 16, y: 3, width: 288, height: 34); note.addSubview(noteLabel)
-        let noteItem = NSMenuItem(); noteItem.view = note; menu.addItem(noteItem)
+        toggleItem.target = self
+        bluetoothRow.attach(to: toggleItem)
+        menu.addItem(toggleItem)
+        lan.addReceiver(to: menu)
+        menu.addItem(volumeSection)
+        lan.addVolume(to: menu)
+
         menu.addItem(.separator())
-        for view in [master, gain] { let item = NSMenuItem(); item.view = view; menu.addItem(item) }
+        let bluetooth = NSMenu()
+        bluetooth.autoenablesItems = false
+        pairedItem.isEnabled = false
+        bluetooth.addItem(pairedItem)
+        manageItem.target = self
+        bluetooth.addItem(manageItem)
+        renameItem.target = self
+        bluetooth.addItem(renameItem)
         refreshItem.target = self
         refreshItem.toolTip = "丢弃积压的旧声音，短暂停顿后继续播放，保留连接和音量设置。"
-        menu.addItem(refreshItem)
-        menu.addItem(.separator()); sourcesMarker.isEnabled = false; menu.addItem(sourcesMarker)
-        noSources.isEnabled = false; menu.addItem(noSources)
-        menu.addItem(.separator()); pairedItem.isEnabled = false; menu.addItem(pairedItem)
+        bluetooth.addItem(refreshItem)
+        bluetooth.addItem(.separator())
         pairingItem.target = self
-        pairingItem.toolTip = "只控制陌生设备；已信任设备关闭此项后仍可重连或重新认证。首次使用请开启并成功连接一次。"
-        menu.addItem(pairingItem)
+        pairingItem.toolTip = "只控制陌生设备。关闭后，已信任的设备仍可重连。"
+        bluetooth.addItem(pairingItem)
+        autoStopItem.target = self
+        autoStopItem.toolTip = "最后一台音源断开 20 秒后恢复系统蓝牙。等待期间重连会取消关闭。"
+        bluetooth.addItem(autoStopItem)
+        menu.addItem(withTitle: "蓝牙设置", action: nil, keyEquivalent: "").submenu = bluetooth
+        lan.addSettings(to: menu)
         menu.addItem(.separator())
-        let about = NSMenuItem(title: "使用说明", action: #selector(showHelp), keyEquivalent: ""); about.target = self; menu.addItem(about)
-        let showLog = NSMenuItem(title: "查看诊断日志", action: #selector(showLogs), keyEquivalent: ""); showLog.target = self; menu.addItem(showLog)
-        let quit = NSMenuItem(title: "退出并恢复蓝牙", action: #selector(quitApp), keyEquivalent: "q"); quit.target = self; menu.addItem(quit)
+        let help = NSMenu()
+        help.addItem(withTitle: "使用说明 · 声桥 2.0.12a", action: #selector(showHelp), keyEquivalent: "").target = self
+        help.addItem(withTitle: "查看诊断日志", action: #selector(showLogs), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "帮助与诊断", action: nil, keyEquivalent: "").submenu = help
+        menu.addItem(withTitle: "退出并恢复蓝牙", action: #selector(quitApp), keyEquivalent: "q").target = self
+        updateStatus()
     }
+    // A filled speaker indicates Bluetooth takeover, regardless of LAN playback.
+    private var statusSymbol: String { ready ? "hifispeaker.2.fill" : "hifispeaker.2" }
+
     private func updateStatus() {
-        let active = receiving.phase != .off
+        let status: String
         switch phase {
-        case "starting": statusLabel.title = permissionPending ? "请在 Mac 允许蓝牙权限…" : "正在开启接收…"
-        case "stopping": statusLabel.title = "正在恢复系统蓝牙…"
+        case "starting": status = permissionPending ? "请在 Mac 上允许蓝牙权限…" : "正在开启接收…"
+        case "stopping": status = lastError ?? "正在恢复系统蓝牙…"
         case "on":
-            let playing = sources.filter { ($0["playing"] as? Bool) == true }.count
-            statusLabel.title = sources.isEmpty ? "单路自动切换 · 等待音源连接" : (playing > 0 ? "单路自动切换 · 正在播放" : "单路自动切换 · 音源已连接")
-        default: statusLabel.title = lastError == nil ? "接收已关闭 · 系统蓝牙可用" : (lastError ?? "接收已关闭")
+            let playing = sources.contains { ($0["playing"] as? Bool) == true }
+            status = trustWarning ?? (sources.isEmpty ? "等待蓝牙音源" : (playing ? "蓝牙正在播放" : "蓝牙音源已连接"))
+        default: status = lastError ?? "系统蓝牙可用"
         }
-        toggleItem.title = active ? "关闭音频接收" : "开启音频接收"
-        toggleItem.state = active ? .on : .off
-        toggleItem.isEnabled = phase != "stopping"
+        let warning = lastError != nil || (phase == "on" && trustWarning != nil)
+        let description = phase == "off" && !warning ? "开启会断开蓝牙耳机和键鼠" : status
+        bluetoothRow.update(on: receiving.desired, status: description,
+                            enabled: phase != "stopping", warning: warning)
+        let hint: String
+        if warning { hint = status }
+        else if let source = sources.first, let ms = source["bufferMs"] as? NSNumber,
+           let stalls = source["underruns"] as? NSNumber {
+            hint = "蓝牙输入排队约 \(ms.intValue) 毫秒 · 缓冲耗尽 \(stalls.intValue) 次"
+        } else {
+            hint = "使用内置扬声器。蓝牙接收期间系统蓝牙耳机和键鼠会断开，Windows 仍可同时播放。"
+        }
+        if bluetoothRow.toolTip != hint { bluetoothRow.toolTip = hint }
         refreshItem.isEnabled = ready && !sources.isEmpty
+        let canManage = phase == "off" && runner == nil
+        if manageItem.isEnabled != canManage {
+            manageItem.isEnabled = canManage
+            manageItem.title = canManage ? "管理已记住的设备…" : "关闭蓝牙接收后可管理设备"
+        }
+        renameItem.isEnabled = ready && sources.first?["address"] is String
         pairingItem.state = pairing ? .on : .off
-        let symbol = ready ? "hifispeaker.2.fill" : "hifispeaker.2"
-        statusItem?.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "声桥")
-        statusItem?.button?.image?.isTemplate = true
-        statusItem?.button?.setAccessibilityLabel("声桥：\(statusLabel.title)")
-        statusItem?.button?.toolTip = "声桥 · \(statusLabel.title)"
+        autoStopItem.state = receiving.autoStopEnabled ? .on : .off
+        if shownSymbol != statusSymbol, let button = statusItem?.button {
+            button.image = NSImage(systemSymbolName: statusSymbol, accessibilityDescription: "声桥")
+            button.image?.isTemplate = true
+            shownSymbol = statusSymbol
+        }
+        let summary = ["声桥", status, lan.summary].compactMap { $0 }.joined(separator: " · ")
+        if shownSummary != summary, let button = statusItem?.button {
+            button.setAccessibilityLabel(summary)
+            button.toolTip = summary
+            shownSummary = summary
+        }
     }
     private func updateSources() {
-        let ids = sources.compactMap { $0["id"] as? Int }
-        if Set(ids) != Set(sourceRows.keys) {
-            for item in sourceItems { menu.removeItem(item) }; sourceItems.removeAll(); sourceRows.removeAll(); sourceLabels.removeAll()
-            if menu.items.contains(noSources) { menu.removeItem(noSources) }
-            var index = menu.index(of: sourcesMarker) + 1
-            if sources.isEmpty { menu.insertItem(noSources, at: index) }
-            for source in sources {
-                guard let id = source["id"] as? Int, let address = source["address"] as? String else { continue }
-                let title = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-                let header = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 29))
-                let label = NSTextField(labelWithString: "")
-                label.font = .systemFont(ofSize: 12, weight: .medium)
-                label.lineBreakMode = .byTruncatingTail
-                label.frame = NSRect(x: 16, y: 6, width: 224, height: 18)
-                let rename = NSButton(title: "备注…", target: self, action: #selector(renameSource(_:)))
-                rename.bezelStyle = .rounded; rename.controlSize = .small
-                rename.identifier = NSUserInterfaceItemIdentifier(address)
-                rename.frame = NSRect(x: 251, y: 3, width: 55, height: 24)
-                rename.setAccessibilityLabel("设置设备备注 \(address.suffix(5))")
-                header.addSubview(label); header.addSubview(rename); title.view = header
-                sourceLabels[id] = label
-                menu.insertItem(title, at: index); sourceItems.append(title); index += 1
-                let row = SliderRow(title: "此音源音量", minimum: 0, maximum: 100, value: sourceVolumes[address] ?? 100)
-                row.changed = { [weak self] value in
-                    guard let self = self else { return }
-                    self.sourceVolumes[address] = value; self.settings.set(self.sourceVolumes, forKey: "sourceVolumes")
-                    self.send("SOURCE \(id) \(Int(value.rounded()))")
-                }
-                let rowItem = NSMenuItem(); rowItem.view = row; menu.insertItem(rowItem, at: index)
-                sourceItems.append(rowItem); sourceRows[id] = row; index += 1
+        var identities = [Int: String]()
+        for source in sources {
+            if let id = source["id"] as? Int, let address = source["address"] as? String {
+                identities[id] = address
             }
         }
-        for source in sources {
-            guard let id = source["id"] as? Int, let address = source["address"] as? String else { continue }
-            let playing = (source["playing"] as? Bool) == true
-            let savedName = settings.string(forKey: "name.\(address)") ?? "音源 \(address.suffix(5))"
-            sourceLabels[id]?.stringValue = "\(savedName) · \(playing ? "播放中" : "已连接")"
-            sourceLabels[id]?.toolTip = "\(savedName) · \(address)"
-            if !appliedSources.contains(id) {
-                appliedSources.insert(id); send("SOURCE \(id) \(Int((sourceVolumes[address] ?? 100).rounded()))")
+        if identities != appliedSources {
+            for item in sourceItems { menu.removeItem(item) }
+            sourceItems.removeAll()
+            sourceRows.removeAll()
+            var index = menu.index(of: volumeSection) + 1
+            for (id, address) in identities {
+                let row = SliderRow(title: "蓝牙音量", minimum: 0, maximum: 100, value: sourceVolumes[address] ?? 100)
+                row.changed = { [weak self] value in
+                    guard let self = self, self.appliedSources[id] == address else { return }
+                    self.sourceVolumes[address] = value
+                    self.settings.set(self.sourceVolumes, forKey: "sourceVolumes")
+                    self.send("SOURCE \(id) \(Int(value.rounded()))")
+                }
+                let item = NSMenuItem()
+                item.view = row
+                menu.insertItem(item, at: index)
+                sourceItems.append(item)
+                sourceRows[id] = row
+                index += 1
+                if appliedSources[id] != address {
+                    send("SOURCE \(id) \(Int((sourceVolumes[address] ?? 100).rounded()))")
+                }
             }
-            if NSEvent.pressedMouseButtons == 0 { sourceRows[id]?.update(sourceVolumes[address] ?? 100) }
+            appliedSources = identities
+        }
+        for (id, address) in identities {
+            guard let row = sourceRows[id] else { continue }
+            let name = settings.string(forKey: "name.\(address)") ?? "音源 \(address.suffix(5))"
+            let text = "蓝牙音量 · \(name)"
+            if row.label.stringValue != text {
+                row.label.stringValue = text
+                row.label.toolTip = "\(name) · \(address)"
+                row.slider.setAccessibilityLabel(text)
+            }
+            if NSEvent.pressedMouseButtons == 0 { row.update(sourceVolumes[address] ?? 100) }
         }
     }
     @objc private func toggle() { receiving.toggle() }
     @objc private func refreshBuffers() { send("FLUSH") }
-    @objc private func renameSource(_ sender: NSButton) {
-        guard let address = sender.identifier?.rawValue else { return }
+    @objc private func renameSource() {
+        guard let address = sources.first?["address"] as? String else { return }
         menu.cancelTrackingWithoutAnimation()
         // Open only after the menu tracking loop has returned to default mode.
         RunLoop.main.perform(inModes: [.default]) { [weak self] in
@@ -270,9 +509,118 @@ final class BluetoothMixerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, 
     @objc private func togglePairing() {
         pairing.toggle(); settings.set(pairing, forKey: "pairing"); send("PAIRING \(pairing ? 1 : 0)"); updateStatus()
     }
+    @objc private func toggleAutoStop() {
+        receiving.autoStopEnabled.toggle()
+        settings.set(receiving.autoStopEnabled, forKey: "autoStopOnDisconnect")
+        updateStatus()
+    }
+    private func showCount(_ count: Int) {
+        if settings.integer(forKey: "pairedCount") != count { settings.set(count, forKey: "pairedCount") }
+        let title = "已记住 \(count) 台设备"
+        if pairedItem.title != title { pairedItem.title = title }
+    }
+    @objc private func manageDevices() {
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in self?.deviceDialog() }
+    }
+    private func deviceDialog() {
+        guard receiving.phase == .off, runner == nil else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        func notify(_ message: String) {
+            let a = NSAlert()
+            a.messageText = message
+            a.runModal()
+        }
+        do {
+            let damage = try DeviceRecords.damage(in:support)
+            if damage.count > 0 {
+                let confirm = NSAlert()
+                confirm.alertStyle = .warning
+                confirm.messageText = "清空 \(damage.count) 个损坏的蓝牙记录文件？"
+                confirm.informativeText = "损坏文件中的全部记录将永久删除，部分设备可能需要重新配对。保留正常文件、备注、音量和 Windows 配对。仍有配对密钥的设备可自动恢复信任。"
+                confirm.addButton(withTitle:"取消")
+                confirm.addButton(withTitle:"清空损坏记录").hasDestructiveAction = true
+                guard confirm.runModal() == .alertSecondButtonReturn else { return }
+                guard receiving.phase == .off, runner == nil else { throw DeviceRecords.Failure.busy }
+                let remaining = try DeviceRecords.resetDamaged(damage, in:support)
+                showCount(remaining.count)
+                if let recordError, lastError == recordError && restored {
+                    lastError = nil
+                    receiving.request(false)
+                }
+                trustWarning = nil
+                updateStatus()
+                return
+            }
+            let snapshot = try DeviceRecords.list(support)
+            showCount(snapshot.count)
+            guard !snapshot.isEmpty else { notify("声桥尚未记住蓝牙设备"); return }
+            let addresses = snapshot.sorted()
+            let picker = NSPopUpButton(frame: NSRect(x:0, y:0, width:300, height:28))
+            picker.setAccessibilityLabel("已记住的蓝牙设备")
+            for address in addresses {
+                let name = settings.string(forKey:"name." + address) ?? "蓝牙设备"
+                picker.menu?.addItem(withTitle: String(name.prefix(16)) + " · " + address, action:nil, keyEquivalent:"")
+            }
+            picker.selectItem(at:0)
+            let dialog = NSAlert()
+            dialog.messageText = "管理已记住的蓝牙设备"
+            dialog.informativeText = "选择要忘记的设备。这里只管理声桥的蓝牙记录，Windows 配对和系统蓝牙不受影响。"
+            dialog.accessoryView = picker
+            dialog.addButton(withTitle:"取消")
+            dialog.addButton(withTitle:"忘记所选设备…")
+            dialog.addButton(withTitle:"全部清空…")
+            let choice = dialog.runModal()
+            guard choice == .alertSecondButtonReturn || choice == .alertThirdButtonReturn,
+                  addresses.indices.contains(picker.indexOfSelectedItem) else { return }
+            let all = choice == .alertThirdButtonReturn
+            let selected = all ? snapshot : Set([addresses[picker.indexOfSelectedItem]])
+            let confirm = NSAlert()
+            confirm.messageText = all ? "清空全部 \(snapshot.count) 台蓝牙设备？" : "忘记「\(picker.titleOfSelectedItem ?? "")」？"
+            confirm.informativeText = "将删除配对、信任、备注和独立音量记录。下次连接需允许新设备配对，可能还要在音源端忘记声桥后重新配对。"
+            confirm.addButton(withTitle:"取消")
+            confirm.addButton(withTitle:all ? "确认清空" : "确认忘记").hasDestructiveAction = true
+            guard confirm.runModal() == .alertSecondButtonReturn else { return }
+            guard receiving.phase == .off, runner == nil else { throw DeviceRecords.Failure.busy }
+            try DeviceRecords.forget(selected, expected:snapshot, in:support)
+            for address in selected {
+                settings.removeObject(forKey:"name." + address)
+                sourceVolumes.removeValue(forKey:address)
+            }
+            settings.set(sourceVolumes, forKey:"sourceVolumes")
+            showCount(snapshot.count - selected.count)
+        } catch DeviceRecords.Failure.busy {
+            notify("请等待蓝牙接收关闭并恢复系统蓝牙后重试")
+        } catch DeviceRecords.Failure.changed {
+            notify("设备列表已变化，请重新选择")
+        } catch {
+            if let current = try? DeviceRecords.list(support) { showCount(current.count) }
+            notify("未能完成操作，请检查配对记录和目录权限，重新打开列表核对")
+        }
+    }
+
+    static func preparePipe(_ handle: FileHandle) throws {
+        let fd = handle.fileDescriptor
+        let flags = fcntl(fd, F_GETFL)
+        guard flags >= 0, fcntl(fd, F_SETNOSIGPIPE, 1) == 0,
+              fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else { throw CocoaError(.fileWriteUnknown) }
+    }
+
     private func send(_ text: String) {
-        guard let data = (text + "\n").data(using: .utf8), let input = input else { return }
-        do { try input.write(contentsOf: data) } catch { /* Supervisor/guardian performs recovery. */ }
+        guard let input = input else { return }
+        // Each short command fits in PIPE_BUF. Never block the menu or lose a
+        // STOP / pairing-policy change silently if the supervisor stopped reading.
+        let bytes = Array((text + "\n").utf8)
+        let sent = bytes.withUnsafeBytes { buf -> Int in
+            var n: Int
+            repeat { n = Darwin.write(input.fileDescriptor, buf.baseAddress, buf.count) }
+            while n < 0 && errno == EINTR
+            return n
+        }
+        guard sent != bytes.count else { return }
+        self.input = nil
+        try? input.close() // EOF requests the same supervised recovery as STOP.
+        lastError = "蓝牙控制连接中断，请检查系统蓝牙后重试"
+        receiving.fail(lastError!)
     }
     private func startProcess() {
         guard runner == nil else { return }
@@ -305,47 +653,67 @@ final class BluetoothMixerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, 
     }
     private func launchReceiver() {
         guard runner == nil, let resources = Bundle.main.resourceURL else { return }
-        lastError = nil; ready = false; lastOutput = Date()
+        cancelReplay(); timingSaved = false
+        recordError = nil; trustWarning = nil; lastError = nil; ready = false; restored = false; lastOutput = Date(); lastSummary = -.infinity
         statusTimer?.invalidate()
-        statusTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-            guard let self = self, self.runner != nil, Date().timeIntervalSince(self.lastOutput) > 24 else { return }
-            self.lastError = "接收程序未响应，正在恢复系统蓝牙"; self.receiving.fail(self.lastError!)
+        statusTimer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
+            guard let self = self, self.runner != nil, self.receiving.phase != .stopping, Date().timeIntervalSince(self.lastOutput) > 24 else { return }
+            self.lastError = "接收程序未响应，请检查系统蓝牙"; self.receiving.fail(self.lastError!)
         }
-        appliedSources.removeAll(); sources.removeAll(); updateSources(); updateStatus()
+        RunLoop.main.add(statusTimer!, forMode: .common)
+        sources.removeAll(); updateSources(); updateStatus()
         let process = Process(), incoming = Pipe(), outgoing = Pipe()
         process.executableURL = resources.appendingPathComponent("session-supervisor")
         process.arguments = ["--run", resources.path, support.path]
         process.standardInput = incoming; process.standardOutput = outgoing; process.standardError = outgoing
-        process.environment = ProcessInfo.processInfo.environment.merging(["LC_ALL": "en_US.UTF-8"]) { _, new in new }
+        process.environment = ProcessInfo.processInfo.environment.merging(["LC_ALL": "en_US.UTF-8", "SHENGQIAO_ALLOW_PAIRING": pairing ? "1" : "0"]) { _, new in new }
         let decoder = OutputLines(), identifier = UUID()
         sessionID = identifier; input = incoming.fileHandleForWriting; runner = process
-        outgoing.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
-            guard !data.isEmpty else { handle.readabilityHandler = nil; return }
-            self?.ioQueue.async { [weak self] in self?.consume(data, decoder: decoder, identifier: identifier) }
-        }
+        // Finish consuming all events before a successful stop may be acknowledged.
+        let drained = DispatchGroup()
+        let cancellation = DispatchSemaphore(value:0)
+        cancelReader = cancellation
+        drained.enter()
         process.terminationHandler = { [weak self, weak process] _ in
-            DispatchQueue.main.async { [weak self] in
+            drained.notify(queue: .main) { [weak self] in
                 guard let self = self, let process = process, self.runner === process else { return }
-                try? self.logHandle?.write(contentsOf: Data("SESSION_EXIT status=\(process.terminationStatus) reason=\(process.terminationReason.rawValue) phase=\(self.phase)\n".utf8))
-                self.runner = nil; try? self.input?.close(); self.input = nil
-                self.statusTimer?.invalidate(); self.statusTimer = nil
-                self.ready = false; self.sources.removeAll(); self.appliedSources.removeAll()
+                self.appendLog("SESSION_EXIT status=\(process.terminationStatus) reason=\(process.terminationReason.rawValue) phase=\(self.phase)")
+                if self.lastError == nil && !ReceivingControl.confirmedExit(status: process.terminationStatus, normal: process.terminationReason == .exit, restored: self.restored) {
+                    self.lastError = "未确认系统蓝牙恢复，请在系统设置中检查"
+                }
                 if self.receiving.phase != .stopping && self.lastError == nil {
                     self.lastError = "接收程序已退出"
                 }
-                self.receiving.didStop(error: self.lastError)
-                self.updateSources(); self.updateStatus()
-                if self.quitting { NSApp.reply(toApplicationShouldTerminate: true) }
+                self.finishSession()
             }
         }
-        do { try process.run() } catch {
+        do {
+            try Self.preparePipe(incoming.fileHandleForWriting)
+            try process.run()
+            let reader = outgoing.fileHandleForReading
+            ioQueue.async { [weak self] in
+                defer { try? reader.close(); drained.leave() }
+                // A pipe may carry only one short heartbeat. Never wait for a full block.
+                var bytes = [UInt8](repeating: 0, count: 16384)
+                var descriptor = pollfd(fd:reader.fileDescriptor, events:Int16(POLLIN), revents:0)
+                while cancellation.wait(timeout:.now()) == .timedOut {
+                    let available = poll(&descriptor, 1, 500)
+                    if available == 0 || (available < 0 && errno == EINTR) { continue }
+                    if available < 0 { break }
+                    let n = Darwin.read(reader.fileDescriptor, &bytes, bytes.count)
+                    if n < 0 && errno == EINTR { continue }
+                    if n <= 0 { break }
+                    self?.consume(Data(bytes.prefix(n)), decoder: decoder, identifier: identifier)
+                }
+            }
+        } catch {
+            drained.leave()
+            statusTimer?.invalidate(); statusTimer = nil
             runner = nil; input = nil; lastError = "无法启动：\(error.localizedDescription)"
             receiving.didStop(error: lastError); updateStatus()
         }
     }
     private func consume(_ data: Data, decoder: OutputLines, identifier: UUID) {
-        try? logHandle?.write(contentsOf: data)
         for object in decoder.objects(data) {
             DispatchQueue.main.async { [weak self] in
                 guard let self = self, self.sessionID == identifier else { return }
@@ -355,20 +723,29 @@ final class BluetoothMixerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, 
     }
     private func event(_ object: [String: Any]) {
         lastOutput = Date()
+        logEvent(object)
         switch object["event"] as? String {
+        case "timing_saved": timingSaved = true
         case "ready":
             ready = true; receiving.didStart()
-            send("MASTER \(Int(master.slider.doubleValue.rounded()))"); send("GAIN \(Int(gain.slider.doubleValue.rounded()))")
             send("PAIRING \(pairing ? 1 : 0)")
         case "sources":
-            sources = object["sources"] as? [[String: Any]] ?? []; updateSources()
-            if let count = object["paired"] as? Int { settings.set(count, forKey: "pairedCount"); pairedItem.title = "已记住 \(count) 台设备" }
-        case "pairings":
-            if let count = object["count"] as? Int { settings.set(count, forKey: "pairedCount"); pairedItem.title = "已记住 \(count) 台设备" }
+            guard let activeSources = object["sources"] as? [[String: Any]] else { break }
+            sources = activeSources
+            updateSources()
+            if let attempt = object["connectionAttempt"] as? UInt32 {
+                receiving.observeSources(connected: !sources.isEmpty, connectionAttempt: attempt,
+                                         now: ProcessInfo.processInfo.systemUptime)
+            }
+            // Only the trusted-device total includes peers with no reusable key.
+            if let count = object["paired"] as? Int { showCount(count) }
+        case "trust_warning":
+            trustWarning = object["message"] as? String ?? "设备信任名单不可用"
         case "error":
             lastError = object["message"] as? String ?? "接收失败"
+            if object["code"] as? String == "pair_store" { recordError = lastError }
             receiving.fail(lastError!)
-        case "stopped": ready = false
+        case "stopped": ready = false; restored = object["restored"] as? Bool == true
         default: break
         }
         updateStatus()
@@ -378,21 +755,52 @@ final class BluetoothMixerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, 
             permissionPending = false; permissionManager = nil
             receiving.didStop(); return
         }
-        guard runner != nil else { return }
-        send("STOP"); updateStatus()
+        guard let process = runner else { return }
+        send("STOP")
+        updateStatus()
+        // Allow time for power queries, engine shutdown, restoration and fallback.
+        // Only signal our supervisor. Its independent guardian still owns the lock.
+        DispatchQueue.main.asyncAfter(deadline:.now() + Self.stopTimeout) { [weak self, weak process] in
+            guard let self, let process, self.runner === process else { return }
+            self.lastError = "恢复超时，未确认系统蓝牙恢复，请检查系统设置"
+            self.receiving.fail(self.lastError!)
+            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            // An inherited output descriptor can outlive even a dead supervisor.
+            DispatchQueue.main.asyncAfter(deadline:.now() + Self.killGrace) { [weak self, weak process] in
+                guard let self, let process, self.runner === process else { return }
+                self.finishSession()
+            }
+        }
+    }
+
+    private func finishSession() {
+        sessionID = UUID()
+        cancelReader?.signal(); cancelReader = nil
+        runner = nil; try? input?.close(); input = nil
+        statusTimer?.invalidate(); statusTimer = nil
+        ready = false; sources.removeAll()
+        receiving.didStop(error:lastError)
+        compareTiming()
+        updateSources(); updateStatus()
+        if quitting { NSApp.reply(toApplicationShouldTerminate:true) }
     }
     @objc private func willSleep() { receiving.request(false) }
     private func controlResult(ok: Bool = true, code: String? = nil) -> [String: Any] {
         var result: [String: Any] = ["ok": ok, "state": phase, "receiving": receiving.phase == .on && ready,
             "requested": receiving.desired, "ready": ready, "running": true,
-            "sources": sources.count, "connectionLimit": 1, "switchingPolicy": "newestWins", "version": "1.0.7"]
+            "sources": sources.count, "connectionLimit": 1, "switchingPolicy": "newestWins", "lanState": lan.state, "version": "2.0.12a"]
+        if !lan.metrics.isEmpty { result["lanMetrics"] = lan.metrics }
+        if let source = sources.first {
+            result["bluetoothMetrics"] = source.filter { Self.sourceFields.contains($0.key) && $0.value is NSNumber }
+        }
         if permissionPending { result["message"] = "请在 Mac 上允许声桥使用蓝牙" }
+        if phase == "on", let trustWarning { result["message"] = trustWarning }
         if let code = code { result["code"] = code }
         if let failure = receiving.failure { result["message"] = failure }
         return result
     }
     private func handleControl(_ command: ReceiveCommand, reply: @escaping LocalControlServer.Reply) {
-        try? logHandle?.write(contentsOf: Data("CONTROL_CMD \(command.rawValue) phase=\(phase)\n".utf8))
+        appendLog("CONTROL_CMD \(command.rawValue) phase=\(phase)")
         if command == .status { reply(controlResult()); return }
         if quitting { reply(controlResult(ok: false, code: "app_exiting")); return }
         if command == .toggle { receiving.toggle() }
@@ -417,15 +825,15 @@ final class BluetoothMixerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, 
     @objc private func showLogs() { NSWorkspace.shared.open(logs.appendingPathComponent("receiver.log")) }
     @objc private func showHelp() {
         NSApp.activate(ignoringOtherApps: true)
-        let alert = NSAlert(); alert.messageText = "声桥 1.0.7"
-        alert.informativeText = "开启接收后，在音源的蓝牙设置连接 Mac Switch Speaker。同时只播放一台音源。新设备连接时自动断开旧设备并接管声音，无需操作 Mac；可以记住多台设备。关闭“允许新设备配对”后，已信任设备仍可重连；没有历史记录的设备需先开启并成功配对一次。\n\n接收没有五分钟上限，配对保存在本机。接收期间系统蓝牙耳机、键鼠会断开；关闭或退出后恢复。\n\n感觉声音积压时，可点“刷新音频缓冲”，保留连接并丢弃旧声音。播放缓冲从短缓冲开始，仅在实际断流时增加；蓝牙传输本身仍有延迟。\n\n音量可实时调整，放大增益最高400%。过高的增益可能触发限幅。系统更新可能影响此原生接口的兼容性。"
+        let alert = NSAlert(); alert.messageText = "声桥 2.0.12a"
+        alert.informativeText = "实心图标表示声桥已接管蓝牙。只用局域网时保持空心，一般在静音 3 秒后释放输出，启动较慢的设备会等 16 秒。\n\n蓝牙和 Windows 可以同时播放，各自调节音量。整体音量用 Mac 系统控制。\n\n开启蓝牙接收后，在音源的蓝牙设置连接 Mac Switch Speaker。一次只接收一个蓝牙音源。新设备连接时自动断开旧设备并接管声音，无需操作 Mac。可以记住多台设备。关闭“蓝牙设置”里的“允许新蓝牙设备配对”后，已信任设备仍可重连。新设备首次连接需要先允许配对。\n\n“断开后自动关闭蓝牙接收”默认开启。最后一台音源断开 20 秒后恢复系统蓝牙，等待期间可以重连。配对保存在本机。接收期间系统蓝牙耳机、键鼠会断开，关闭或退出后恢复。\n\n感觉声音积压时，可在“蓝牙设置”点“刷新蓝牙音频缓冲”，保留连接并丢弃旧声音。起播缓冲为 32 毫秒。快速输出时，声桥会根据声音到达的节奏自动调节缓冲。蓝牙传输本身仍有延迟。\n\n在“局域网设置”中导出私人配对包，传到 Windows，完整解压并运行 Shengqiao.exe。确认后登录自动连接。安装完请删除配对包。Mac 端可在局域网设置里启用登录启动。局域网输出优先使用已有多输出设备。Windows 端更新到 2.0.12a 后，5.1 和 7.1 会自动混成立体声。\n\n两路音量过大时请分别调低。系统更新可能影响此原生接口的兼容性。"
         alert.addButton(withTitle: "知道了"); alert.runModal()
     }
     @objc private func quitApp() { NSApp.terminate(nil) }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if runner != nil { quitting = true; receiving.request(false); return .terminateLater }; return .terminateNow
     }
-    func applicationWillTerminate(_ notification: Notification) { controlServer?.stop() }
+    func applicationWillTerminate(_ notification: Notification) { lan.shutdown(); cancelReplay(); controlServer?.stop() }
     func menuWillOpen(_ menu: NSMenu) { updateSources(); updateStatus() }
 }
 

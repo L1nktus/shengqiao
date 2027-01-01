@@ -14,3 +14,14 @@ runtime/
 .credentials*
 pairings-*
 *.trusted
+
+arrival-v1.bin
+comparison-v1.csv
+.arrival.*
+.compare.*
+# Private LAN pairing exports, never part of a release.
+*.pair
+receiver.dat
+*.zip
+*.exe
+lan/lan

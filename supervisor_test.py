@@ -69,3 +69,12 @@ for line in sys.stdin:
     forwarded = (resources / 'commands').read_text()
     assert 'MASTER 51' in forwarded and 'GAIN 200' in forwarded
     print('PASS: live controls forwarded; tests used fake helpers exclusively', flush=True)
+    helper.write_text(helper.read_text().replace("if sys.argv[1]=='state':", "if sys.argv[1]=='on': sys.exit(3)\nif sys.argv[1]=='state':"))
+    radio.write_text('1')
+    (resources/'engine-started').unlink(missing_ok=True)
+    process=subprocess.Popen([str(SUPERVISOR),'--run',str(resources),str(root/'restore-fail')],
+                             stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+    wait_until(lambda:(resources/'engine-started').exists())
+    result=process.communicate(b'STOP\n',timeout=12)[0]
+    assert process.returncode!=0 and b'"event":"error"' in result and b'"restored":true' not in result
+    print('PASS: unsuccessful restore never acknowledged as success')

@@ -4,7 +4,7 @@ field() {
     printf '%s' "$1" | /usr/bin/plutil -extract "$2" raw -o - - 2>/dev/null
 }
 if [ ! -x "$BTMIX" ]; then
-    printf '未能切换\nMac 上未找到声桥 1.0.3，请先安装应用。\n'
+    printf '未能切换\nMac 上未找到声桥控制工具，请先安装应用。\n'
     exit 0
 fi
 changed=$("$BTMIX" toggle 2>&1)

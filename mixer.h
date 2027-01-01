@@ -1,12 +1,13 @@
 #ifndef MIXER_H
 #define MIXER_H
+#define MIXER_DEFAULT_TARGET_MS 32u
 #include <stddef.h>
 #include <stdint.h>
 typedef struct mixer_source mixer_source;
 typedef struct {
     double queued_ms, peak_queued_ms;
     unsigned target_ms;
-    uint64_t underruns, dropped_frames;
+    uint64_t underruns, dropped_frames, concealed_frames, unfilled_frames;
 } mixer_source_statistics;
 mixer_source *mixer_source_create(unsigned id, unsigned rate);
 void mixer_source_destroy(mixer_source *source);
