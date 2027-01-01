@@ -1,5 +1,14 @@
 # 声桥 — Shengqiao
 
+> [!WARNING]
+> **Turning on Bluetooth reception temporarily disables normal macOS Bluetooth functions.**
+>
+> Shengqiao takes exclusive control of the built-in Bluetooth controller. Bluetooth keyboards, mice, trackpads and headphones (including AirPods) connected through it will disconnect and cannot reconnect during reception. **Have a wired keyboard and mouse ready, or use the built-in MacBook keyboard and trackpad.**
+>
+> Turn off Bluetooth reception or choose “退出并恢复蓝牙” to let Shengqiao restore system Bluetooth. Windows LAN reception alone leaves Bluetooth available.
+
+**Nintendo Switch 2** — The maintainer tested version 2.0.14 with a Switch 2 and confirmed that it connected and played audio normally.
+
 **2.0.14** Check media boundaries and ignore stale volume controls. Remembered non-bonding devices can reconnect. When new pairing is disabled, a bonded device needs its existing key. Temporarily allow pairing if a device needs to pair again. Optional Windows update for multi-interface discovery.
 
 **2.0.13** Includes [@lxhtt’s contribution #1](https://github.com/L1nktus/shengqiao/pull/1) for AVRCP-first volume control and custom Bluetooth names. The Mac menu no longer attenuates Windows audio. Lower system volume before playback if you previously muted or reduced this slider. The Windows sender stays at 2.0.12a.
@@ -60,7 +69,7 @@ This is a personal-use project. Professional human auditing, ongoing maintenance
 
 **Experimental software developed and used on macOS 27 with an M4 MacBook Pro, relying on private macOS Skywalk Bluetooth interfaces.** Actual validation is limited to that environment. Compatibility with other macOS versions, chips, and future updates is unconfirmed.
 
-While receiving Bluetooth audio, the supervisor temporarily takes over the Mac's built-in Bluetooth controller. This may affect system Bluetooth devices such as headphones, mice, and keyboards. It attempts to restore the previous state when reception stops. **This is not an ordinary player that leaves system Bluetooth unaffected.** The project does not change SIP, install kernel patches, or unload system Bluetooth services. Building and synthetic tests do not take over Bluetooth; real reception requires macOS Bluetooth permission.
+While receiving Bluetooth audio, the supervisor temporarily takes over the Mac's built-in Bluetooth controller. System Bluetooth is unavailable during reception. It attempts to restore the previous state when reception stops. **This is not an ordinary player that leaves system Bluetooth unaffected.** The project does not change SIP, install kernel patches, or unload system Bluetooth services. Building and synthetic tests do not take over Bluetooth; real reception requires macOS Bluetooth permission.
 
 Dependencies include BTstack under personal/noncommercial terms. See the license section below: the entire repository must not be treated as uniformly MIT-licensed or unrestricted for commercial use.
 
