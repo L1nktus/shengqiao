@@ -32,7 +32,7 @@ file(GLOB DECODER ${R}/3rd-party/bluedroid/decoder/srce/*.c)
 file(GLOB ENCODER ${R}/3rd-party/bluedroid/encoder/srce/*.c)
 add_executable(bluetooth-mixer-engine ${SOURCES} ${DECODER} ${ENCODER}
   ${R}/platform/posix/btstack_run_loop_posix.c main.c receiver.c mixer.c pair_store.c
-  native_channel.c hci_transport_skywalk.c sdp_server_trace.c)
+  native_channel.c hci_transport_skywalk.c sdp_server_trace.c bluetooth_name.c)
 target_compile_options(bluetooth-mixer-engine PRIVATE -Wall -Wextra)
 target_link_libraries(bluetooth-mixer-engine PRIVATE ${PORTAUDIO_LIBRARY}
   "-framework CoreFoundation" "-framework CoreAudio" "-framework IOKit" "-framework IOBluetooth")
@@ -50,12 +50,16 @@ add_executable(btmixctl btmixctl.m)
 target_compile_options(btmixctl PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(btmixctl PRIVATE "-framework Foundation")
 add_executable(receiver-policy-test ${SOURCES} ${DECODER} ${ENCODER}
-  ${R}/platform/posix/btstack_run_loop_posix.c receiver_policy_test.c receiver.c mixer.c pair_store.c sdp_server_trace.c)
+  ${R}/platform/posix/btstack_run_loop_posix.c receiver_policy_test.c receiver.c mixer.c pair_store.c sdp_server_trace.c bluetooth_name.c)
 target_compile_definitions(receiver-policy-test PRIVATE MIXER_NO_AUDIO)
 target_compile_options(receiver-policy-test PRIVATE -Wall -Wextra)
 set(PAIRING_TEST_SOURCES ${SOURCES})
 list(REMOVE_ITEM PAIRING_TEST_SOURCES ${R}/src/hci.c)
 add_executable(receiver-pairing-test ${PAIRING_TEST_SOURCES} hci_pairing_test_shim.c ${DECODER} ${ENCODER}
-  ${R}/platform/posix/btstack_run_loop_posix.c receiver_pairing_test.c receiver.c mixer.c pair_store.c sdp_server_trace.c)
+  ${R}/platform/posix/btstack_run_loop_posix.c receiver_pairing_test.c receiver.c mixer.c pair_store.c sdp_server_trace.c bluetooth_name.c)
 target_compile_definitions(receiver-pairing-test PRIVATE MIXER_NO_AUDIO)
 target_compile_options(receiver-pairing-test PRIVATE -Wall -Wextra)
+
+add_executable(receiver-control-test receiver_control_test.c mixer.c bluetooth_name.c ${R}/src/btstack_util.c)
+target_compile_definitions(receiver-control-test PRIVATE MIXER_NO_AUDIO)
+target_compile_options(receiver-control-test PRIVATE -Wall -Wextra)

@@ -2,6 +2,7 @@
 #include "mixer.h"
 #include "pair_store.h"
 #include "receiver.h"
+#include "bluetooth_name.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -38,12 +39,28 @@ static uint8_t sdp_sink[200], sdp_controller[200], sdp_target[200], inquiry[240]
 static const uint8_t capabilities[4] = {0xff, 0xff, 2, 53};
 
 static peer *peer_for_cid(uint16_t cid) {
+    if (!cid) return NULL;
     for (peer *p=peers; p; p=p->next) if (p->cid==cid) return p;
     return NULL;
 }
 static peer *peer_for_avrcp(uint16_t cid) {
+    if (!cid) return NULL;
     for (peer *p=peers; p; p=p->next) if (p->avrcp==cid) return p;
     return NULL;
+}
+/* AVRCP and A2DP may arrive in either order. Keep their shared state by address,
+ * including volume received before the audio stream has been configured. */
+static peer *peer_for_address(const bd_addr_t address) {
+    for (peer *p=peers; p; p=p->next) if (!bd_addr_cmp(p->address,address)) return p;
+    peer *p=calloc(1,sizeof(*p));
+    if (!p) return NULL;
+    bd_addr_copy(p->address,address);p->volume=100;p->remote=127;
+    p->next=peers;peers=p;return p;
+}
+static void remove_unused_peer(peer *p) {
+    if (!p || p->cid || p->avrcp) return;
+    peer **link=&peers;while (*link && *link!=p) link=&(*link)->next;
+    if (*link) { *link=p->next;free(p); }
 }
 static endpoint *endpoint_for_seid(uint8_t seid) {
     for (endpoint *e=endpoints; e; e=e->next) if (e->seid==seid) return e;
@@ -115,13 +132,13 @@ void receiver_status(void) {
         (unsigned long long)mixer_audio_underruns(),(unsigned long long)mixer_audio_contentions());
     int comma=0;
     for (peer *p=peers;p;p=p->next) {
-        if(p->cid!=active_cid)continue;
+        if(!p->cid || p->cid!=active_cid)continue;
         endpoint *e=endpoint_for_cid(p->cid);
         mixer_source_statistics statistics;
         mixer_source_get_statistics(e?e->source:NULL,&statistics);
-        printf("%s{\"id\":%u,\"address\":\"%s\",\"playing\":%s,\"rate\":%u,\"volume\":%u,\"remote\":%u,\"bufferMs\":%.1f,\"peakBufferMs\":%.1f,\"underruns\":%llu,\"droppedFrames\":%llu,\"targetMs\":%u}",
+        printf("%s{\"id\":%u,\"address\":\"%s\",\"playing\":%s,\"rate\":%u,\"volume\":%u,\"remote\":%u,\"volumeControlConnected\":%s,\"bufferMs\":%.1f,\"peakBufferMs\":%.1f,\"underruns\":%llu,\"droppedFrames\":%llu,\"targetMs\":%u}",
             comma++?",":"",p->cid,bd_addr_to_str(p->address),e&&e->playing?"true":"false",e?e->rate:0,p->volume,p->remote,
-            statistics.queued_ms,statistics.peak_queued_ms,(unsigned long long)statistics.underruns,
+            p->avrcp?"true":"false",statistics.queued_ms,statistics.peak_queued_ms,(unsigned long long)statistics.underruns,
             (unsigned long long)statistics.dropped_frames,statistics.target_ms);
     }
     puts("]}");
@@ -168,9 +185,9 @@ static void a2dp_events(uint8_t type,uint16_t channel,uint8_t *packet,uint16_t s
             bd_addr_t address;
             a2dp_subevent_signaling_connection_established_get_bd_addr(packet,address);
             if(requested_peer_valid && bd_addr_cmp(address,requested_peer)) { a2dp_sink_disconnect(cid);break; }
-            peer *p=peer_for_cid(cid);
-            if (!p) { p=calloc(1,sizeof(*p)); if (!p) break; p->cid=cid;p->volume=100;p->remote=127;p->next=peers;peers=p; }
-            a2dp_subevent_signaling_connection_established_get_bd_addr(packet,p->address);
+            peer *p=peer_for_address(address);
+            if (!p) { a2dp_sink_disconnect(cid);break; }
+            p->cid=cid;
             active_cid=cid;
             if(create_endpoint()) { a2dp_sink_disconnect(cid);active_cid=0; }
             receiver_status(); break;
@@ -212,8 +229,8 @@ static void a2dp_events(uint8_t type,uint16_t channel,uint8_t *packet,uint16_t s
             cid=a2dp_subevent_signaling_connection_released_get_a2dp_cid(packet);
             if(cid==active_cid)active_cid=0;
             reset_endpoint(endpoint_for_cid(cid));
-            peer **p=&peers;while(*p && (*p)->cid!=cid)p=&(*p)->next;
-            if (*p) { peer *removed=*p;*p=removed->next;free(removed); }
+            peer *p=peer_for_cid(cid);
+            if (p) { p->cid=0;remove_unused_peer(p); }
             receiver_status();break;
         }
         default:break;
@@ -224,29 +241,37 @@ static void avrcp_events(uint8_t type,uint16_t channel,uint8_t *packet,uint16_t 
     (void)channel;
     if(type!=HCI_EVENT_PACKET || size<3 || packet[0]!=HCI_EVENT_AVRCP_META)return;
     if(packet[2]==AVRCP_SUBEVENT_CONNECTION_ESTABLISHED) {
+        if(size<14)return;
         if(avrcp_subevent_connection_established_get_status(packet))return;
         bd_addr_t address;avrcp_subevent_connection_established_get_bd_addr(packet,address);
-        for(peer *p=peers;p;p=p->next)if(!bd_addr_cmp(address,p->address)) {
+        peer *p=peer_for_address(address);
+        if(p) {
             p->avrcp=avrcp_subevent_connection_established_get_avrcp_cid(packet);
-            avrcp_target_support_event(p->avrcp,AVRCP_NOTIFICATION_EVENT_VOLUME_CHANGED);break;
+            avrcp_target_support_event(p->avrcp,AVRCP_NOTIFICATION_EVENT_VOLUME_CHANGED);
+            avrcp_target_volume_changed(p->avrcp,(uint8_t)p->remote);
         }
     } else if(packet[2]==AVRCP_SUBEVENT_CONNECTION_RELEASED) {
-        peer *p=peer_for_avrcp(avrcp_subevent_connection_released_get_avrcp_cid(packet));if(p)p->avrcp=0;
+        if(size<5)return;
+        peer *p=peer_for_avrcp(avrcp_subevent_connection_released_get_avrcp_cid(packet));
+        if(p){p->avrcp=0;remove_unused_peer(p);}
     }
+    receiver_status();
 }
 static void target_events(uint8_t type,uint16_t channel,uint8_t *packet,uint16_t size) {
     (void)channel;
     if(type!=HCI_EVENT_PACKET || size<3 || packet[0]!=HCI_EVENT_AVRCP_META)return;
     peer *p=NULL;
     if(packet[2]==AVRCP_SUBEVENT_NOTIFICATION_VOLUME_CHANGED) {
+        if(size<7)return;
         p=peer_for_avrcp(avrcp_subevent_notification_volume_changed_get_avrcp_cid(packet));
         if(p)p->remote=avrcp_subevent_notification_volume_changed_get_absolute_volume(packet);
-    } else if(packet[2]==AVRCP_SUBEVENT_OPERATION && avrcp_subevent_operation_get_button_pressed(packet)) {
+    } else if(packet[2]==AVRCP_SUBEVENT_OPERATION && size>=8 && avrcp_subevent_operation_get_button_pressed(packet)) {
         p=peer_for_avrcp(avrcp_subevent_operation_get_avrcp_cid(packet));
         if(p) {
             unsigned op=avrcp_subevent_operation_get_operation_id(packet);
             if(op==AVRCP_OPERATION_ID_VOLUME_UP)p->remote=p->remote>114?127:p->remote+13;
             else if(op==AVRCP_OPERATION_ID_VOLUME_DOWN)p->remote=p->remote<13?0:p->remote-13;
+            else return;
             avrcp_target_volume_changed(p->avrcp,(uint8_t)p->remote);
         }
     }
@@ -281,14 +306,15 @@ int receiver_init(const char *speaker) {
     avrcp_register_packet_handler(avrcp_events);avrcp_controller_register_packet_handler(controller_events);
     avrcp_target_register_packet_handler(target_events);
     if(create_endpoint())return -1;
-    a2dp_sink_create_sdp_record(sdp_sink,sdp_create_service_record_handle(),AVDTP_SINK_FEATURE_MASK_SPEAKER,"Mac Switch Speaker",NULL);
+    const char *name=bluetooth_name_get();
+    a2dp_sink_create_sdp_record(sdp_sink,sdp_create_service_record_handle(),AVDTP_SINK_FEATURE_MASK_SPEAKER,name,NULL);
     sdp_register_service(sdp_sink);
-    avrcp_controller_create_sdp_record(sdp_controller,sdp_create_service_record_handle(),1,"Audio Controller",NULL);
+    avrcp_controller_create_sdp_record(sdp_controller,sdp_create_service_record_handle(),AVRCP_FEATURE_MASK_CATEGORY_PLAYER_OR_RECORDER,"Audio Controller",NULL);
     sdp_register_service(sdp_controller);
-    avrcp_target_create_sdp_record(sdp_target,sdp_create_service_record_handle(),2,"Audio Volume",NULL);
+    avrcp_target_create_sdp_record(sdp_target,sdp_create_service_record_handle(),AVRCP_FEATURE_MASK_CATEGORY_MONITOR_OR_AMPLIFIER,"Audio Volume",NULL);
     sdp_register_service(sdp_target);
     const uint8_t uuids[]={9,3,0x0b,0x11,0x0c,0x11,0x0e,0x11,0x0f,0x11};
-    const char *name="Mac Switch Speaker";memcpy(inquiry,uuids,sizeof(uuids));
+    memset(inquiry,0,sizeof(inquiry));memcpy(inquiry,uuids,sizeof(uuids));
     inquiry[sizeof(uuids)]=(uint8_t)strlen(name)+1;inquiry[sizeof(uuids)+1]=9;
     memcpy(inquiry+sizeof(uuids)+2,name,strlen(name));gap_set_extended_inquiry_response(inquiry);
     gap_set_local_name(name);gap_set_class_of_device(0x240414);gap_discoverable_control(1);

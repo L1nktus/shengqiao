@@ -18,6 +18,7 @@ The original deployment-only helper is intentionally omitted from this public re
 
 ```sh
 ./build/mixer-test
+./build/receiver-control-test
 python3 supervisor_test.py ./build/session-supervisor
 xcrun swiftc -swift-version 5 -parse-as-library ReceivingControl.swift ReceivingControlTests.swift -o ./build/receiving-control-test
 ./build/receiving-control-test
@@ -33,6 +34,10 @@ Pairing tests must use a fresh temporary directory and synthetic keys only. Run 
 `bluetooth-mixer-engine --check` only verifies that a built-in output device exists. Do not directly start the engine: use the app/supervisor, which owns and restores the controller state.
 
 ## Architecture and compatibility
+
+- Receiver volume state is keyed by Bluetooth address and shared by A2DP and AVRCP, which may establish in either order. A volume command arriving before audio configuration is retained, and either profile may reconnect without losing a surviving profile's association. Both absolute-volume commands and volume-up/down button presses adjust the received PCM independently of the macOS system volume. Target notifications are initialized to the retained volume when AVRCP connects.
+- `receiver-control-test` uses the production receiver callbacks, vendored event layouts, fake BTstack/library boundaries and the real PCM mixer. It covers both profile orders, early volume, mute/max, relative press/release and clamps, an unrelated control ID, profile reconnection, and actual PCM output amplitude. It does not test real over-the-air negotiation or certify Windows, Android, iOS or Switch compatibility. The original receiver fails the AVRCP-before-A2DP regression. On the Windows maintenance host, this test and the existing mixer suite passed with MSVC C11 and a test-only SRWLOCK adapter for pthread mutexes; the complete macOS app and hardware have not been tested for this change.
+- The menu's Bluetooth-name setting is saved in UserDefaults and passed through the supervisor's inherited environment as `SHENGQIAO_BLUETOOTH_NAME`. The engine validates 1–64 UTF-8 bytes with no control characters before startup and uses the same stable buffer for GAP local name, EIR complete local name and A2DP SDP service name. The ready event JSON-escapes the configured name. Editing is enabled only with reception off; changes take effect at the next start. Remote operating systems may cache names until their pairing is removed and recreated.
 
 - UI communicates with a broker via stdin/stdout JSON; a separate guardian holds the exclusive file lock and controls restoration. Broker disappearance, EOF and missed heartbeats end the engine; there is no five-minute session timeout.
 - HCI/ACL channels are looked up dynamically in IORegistry. `native_channel.c` uses the private Skywalk channel ABI; no guessed kernel offsets, system binary patches, SIP changes or daemon unloads.

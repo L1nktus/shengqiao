@@ -2,6 +2,7 @@
 #include "btstack_run_loop_posix.h"
 #include "pair_store.h"
 #include "receiver.h"
+#include "bluetooth_name.h"
 #include <CoreAudio/CoreAudio.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <errno.h>
@@ -53,7 +54,7 @@ static void state_event(uint8_t type,uint16_t channel,uint8_t *packet,uint16_t s
     if(packet[0]==BTSTACK_EVENT_STATE && btstack_event_state_get_state(packet)==HCI_STATE_WORKING) {
         if(!pair_store_ok()){btstack_run_loop_trigger_exit();return;}
         ready=1;btstack_run_loop_remove_timer(&startup_timer);
-        puts("{\"event\":\"ready\",\"name\":\"Mac Switch Speaker\"}");receiver_status();
+        printf("{\"event\":\"ready\",\"name\":%s}\n",bluetooth_name_json());receiver_status();
     } else if(packet[0]==BTSTACK_EVENT_POWERON_FAILED) {
         puts("{\"event\":\"error\",\"message\":\"控制器无法初始化，将恢复系统蓝牙\"}");btstack_run_loop_trigger_exit();
     } else if(packet[0]==HCI_EVENT_CONNECTION_COMPLETE && size>=5) {
@@ -100,6 +101,10 @@ int main(int argc,char **argv) {
     }
     if(argc!=6||strcmp(argv[1],"--run")||strcmp(argv[2],"--state-dir")||strcmp(argv[4],"--session-token"))return 64;
     if(getuid()==0||IOBluetoothPreferenceGetControllerPowerState()!=0)return 65;
+    const char *name=getenv("SHENGQIAO_BLUETOOTH_NAME");
+    if(name && bluetooth_name_set(name)) {
+        puts("{\"event\":\"error\",\"message\":\"蓝牙名称必须为 1–64 字节的 UTF-8 文本，且不能包含控制字符\"}");return 64;
+    }
     if(pair_store_init(argv[3])||find_speaker()) {
         puts("{\"event\":\"error\",\"message\":\"无法打开应用数据目录或内置扬声器\"}");return 2;
     }

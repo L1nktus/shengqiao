@@ -25,9 +25,15 @@ Dependencies include BTstack under personal/noncommercial terms. See the license
 - A menu bar control for receiving SBC / A2DP audio.
 - Single-source playback: a newly connected device replaces the previous audio source without requiring a manual disconnect on the Mac.
 - Volume, mute, device aliases, and an “Allow new device pairing” option. Trusted devices can reauthenticate when new pairing is disabled.
+- Source-side AVRCP volume adjusts the received PCM without changing the Mac system volume, using absolute volume or volume-up/down commands.
+- With reception off, use the “蓝牙名称…” menu item to save the Bluetooth name advertised at the next start.
 - Local control commands for an existing SSH / iOS Shortcuts setup. The app does not enable SSH or configure credentials automatically.
 
 Normal app launch starts with reception off. The controller is taken over only after the user explicitly enables reception. The Mac must remain awake. Publishing this source does not change reception or system settings on the original machine.
+
+The Bluetooth name accepts up to 64 UTF-8 bytes, including Chinese text. Leaving it empty restores `Mac Switch Speaker`. Unlike a local device alias, this changes the advertised receiver name. Windows and other sources may cache the old name until the pairing is removed and recreated.
+
+Source volume, the app's source/master controls, and Mac system volume all affect final loudness. For diagnosis, keep Mac system volume fixed, set app source/master volume and gain to 100%, and adjust volume on the source. Hover over the source label to see whether its volume-control channel is connected and the last received remote volume. Real device/driver behavior still requires hardware validation.
 
 ## Build
 
@@ -46,6 +52,7 @@ Building creates the app without installing it or taking over Bluetooth. When re
 ```sh
 ./build/mixer-test
 ./build/receiver-policy-test
+./build/receiver-control-test
 python3 pairing_test.py ./build
 python3 supervisor_test.py ./build/session-supervisor
 ```
