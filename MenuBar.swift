@@ -223,6 +223,7 @@ final class BluetoothMixerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, 
     private static let killGrace: TimeInterval = 2
     private var quitting = false
     private var ready = false
+    private var needsPairing = false
     private var pairing = true
     private var logHandle: FileHandle?
     private var replayTask: Process?
@@ -249,18 +250,44 @@ final class BluetoothMixerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, 
     private let logClock = ISO8601DateFormatter()
     private var shownSymbol = ""
     private var shownSummary = ""
+    private static let logLimit = 4 * 1024 * 1024
+    // Pin the directory for both opening and rotation. Never follow a link
+    // or recursively delete a directory at either of the two log names.
+    private func openLog(rotate: Bool = false) throws -> FileHandle {
+        let dir = Darwin.open(logs.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard dir >= 0 else { throw POSIXError(.EACCES) }
+        defer { Darwin.close(dir) }
+        var st = stat()
+        guard fstat(dir, &st) == 0, st.st_uid == getuid(), fchmod(dir, 0o700) == 0 else {
+            throw POSIXError(.EACCES)
+        }
+        func checked(_ flags: Int32) throws -> FileHandle {
+            let fd = openat(dir, "receiver.log", O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW |
+                            O_NONBLOCK | O_CLOEXEC | flags, mode_t(0o600))
+            guard fd >= 0 else { throw POSIXError(.EACCES) }
+            guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG,
+                  st.st_uid == getuid(), st.st_nlink == 1, fchmod(fd, 0o600) == 0 else {
+                Darwin.close(fd)
+                throw POSIXError(.EACCES)
+            }
+            return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        }
+        let current = try checked(0)
+        let length = try current.seekToEnd()
+        if !rotate && length < UInt64(Self.logLimit) { return current }
+        try current.close()
+        guard renameat(dir, "receiver.log", dir, "receiver.previous.log") == 0 else {
+            throw POSIXError(.EACCES)
+        }
+        return try checked(O_EXCL)
+    }
     private func appendLog(_ line: String) {
         guard let handle = logHandle else { return }
         let bytes = Data((line + "\n").utf8)
         do {
-            if try handle.offset() + UInt64(bytes.count) >= 4 * 1024 * 1024 {
-                let file = logs.appendingPathComponent("receiver.log")
-                let previous = logs.appendingPathComponent("receiver.previous.log")
+            if try handle.offset() + UInt64(bytes.count) >= UInt64(Self.logLimit) {
                 try handle.close()
-                try? FileManager.default.removeItem(at: previous)
-                try FileManager.default.moveItem(at: file, to: previous)
-                guard FileManager.default.createFile(atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600]) else { return }
-                logHandle = try FileHandle(forWritingTo: file)
+                logHandle = try openLog(rotate: true)
             }
             try logHandle?.write(contentsOf: bytes)
         } catch { logHandle = nil }
@@ -309,13 +336,7 @@ final class BluetoothMixerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, 
         do {
             try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            let file = logs.appendingPathComponent("receiver.log")
-            if let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 4 * 1024 * 1024 {
-                let previous = logs.appendingPathComponent("receiver.previous.log")
-                try? FileManager.default.removeItem(at: previous); try? FileManager.default.moveItem(at: file, to: previous)
-            }
-            if !FileManager.default.fileExists(atPath: file.path) { FileManager.default.createFile(atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600]) }
-            logHandle = try FileHandle(forWritingTo: file); try logHandle?.seekToEnd()
+            logHandle = try openLog()
         } catch { lastError = "无法打开应用数据目录：\(error.localizedDescription)" }
         pairing = settings.object(forKey: "pairing") == nil ? true : settings.bool(forKey: "pairing")
         settings.register(defaults: ["autoStopOnDisconnect": true])
@@ -339,6 +360,10 @@ final class BluetoothMixerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, 
         } catch {
             if let issue = error as? POSIXError, issue.code == .EADDRINUSE {
                 NSApp.terminate(nil); return
+            }
+            if (error as? POSIXError)?.code == .ENAMETOOLONG {
+                lastError = "主目录路径太长，快捷指令不可用，仍可使用菜单"
+                updateStatus()
             }
             appendLog("CONTROL_SERVER_ERROR \(error.localizedDescription)")
         }
@@ -375,7 +400,7 @@ final class BluetoothMixerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, 
         bluetooth.addItem(refreshItem)
         bluetooth.addItem(.separator())
         pairingItem.target = self
-        pairingItem.toolTip = "只控制陌生设备。关闭后，已信任的设备仍可重连。"
+        pairingItem.toolTip = "只控制陌生设备。关闭后，已记住的设备仍可重连。若设备丢失原配对，请临时打开此项。"
         bluetooth.addItem(pairingItem)
         autoStopItem.target = self
         autoStopItem.toolTip = "最后一台音源断开 20 秒后恢复系统蓝牙。等待期间重连会取消关闭。"
@@ -384,7 +409,7 @@ final class BluetoothMixerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, 
         lan.addSettings(to: menu)
         menu.addItem(.separator())
         let help = NSMenu()
-        help.addItem(withTitle: "使用说明 · 声桥 2.0.13", action: #selector(showHelp), keyEquivalent: "").target = self
+        help.addItem(withTitle: "使用说明 · 声桥 2.0.14", action: #selector(showHelp), keyEquivalent: "").target = self
         help.addItem(withTitle: "查看诊断日志", action: #selector(showLogs), keyEquivalent: "").target = self
         menu.addItem(withTitle: "帮助与诊断", action: nil, keyEquivalent: "").submenu = help
         menu.addItem(withTitle: "退出并恢复蓝牙", action: #selector(quitApp), keyEquivalent: "q").target = self
@@ -400,7 +425,7 @@ final class BluetoothMixerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, 
         case "stopping": status = lastError ?? "正在恢复系统蓝牙…"
         case "on":
             let playing = sources.contains { ($0["playing"] as? Bool) == true }
-            status = trustWarning ?? (sources.isEmpty ? "等待蓝牙音源" : (playing ? "蓝牙正在播放" : "蓝牙音源已连接"))
+            status = trustWarning ?? (sources.isEmpty ? (needsPairing ? "请临时允许新设备配对后重试" : "等待蓝牙音源") : (playing ? "蓝牙正在播放" : "蓝牙音源已连接"))
         default: status = lastError ?? "系统蓝牙可用"
         }
         let warning = lastError != nil || (phase == "on" && trustWarning != nil)
@@ -568,6 +593,7 @@ final class BluetoothMixerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, 
         }
     }
     @objc private func togglePairing() {
+        needsPairing = false
         pairing.toggle(); settings.set(pairing, forKey: "pairing"); send("PAIRING \(pairing ? 1 : 0)"); updateStatus()
     }
     @objc private func toggleAutoStop() {
@@ -715,7 +741,7 @@ final class BluetoothMixerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, 
     private func launchReceiver() {
         guard runner == nil, let resources = Bundle.main.resourceURL else { return }
         cancelReplay(); timingSaved = false
-        recordError = nil; trustWarning = nil; lastError = nil; ready = false; restored = false; lastOutput = Date(); lastSummary = -.infinity
+        recordError = nil; trustWarning = nil; needsPairing = false; lastError = nil; ready = false; restored = false; lastOutput = Date(); lastSummary = -.infinity
         statusTimer?.invalidate()
         statusTimer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
             guard let self = self, self.runner != nil, self.receiving.phase != .stopping, Date().timeIntervalSince(self.lastOutput) > 24 else { return }
@@ -793,6 +819,7 @@ final class BluetoothMixerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, 
         case "sources":
             guard let activeSources = object["sources"] as? [[String: Any]] else { break }
             sources = activeSources
+            if !sources.isEmpty { needsPairing = false }
             updateSources()
             if let attempt = object["connectionAttempt"] as? UInt32 {
                 receiving.observeSources(connected: !sources.isEmpty, connectionAttempt: attempt,
@@ -800,6 +827,7 @@ final class BluetoothMixerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, 
             }
             // Only the trusted-device total includes peers with no reusable key.
             if let count = object["paired"] as? Int { showCount(count) }
+        case "pairing_required": needsPairing = !pairing && sources.isEmpty
         case "trust_warning":
             trustWarning = object["message"] as? String ?? "设备信任名单不可用"
         case "error":
@@ -849,7 +877,7 @@ final class BluetoothMixerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, 
     private func controlResult(ok: Bool = true, code: String? = nil) -> [String: Any] {
         var result: [String: Any] = ["ok": ok, "state": phase, "receiving": receiving.phase == .on && ready,
             "requested": receiving.desired, "ready": ready, "running": true,
-            "sources": sources.count, "connectionLimit": 1, "switchingPolicy": "newestWins", "lanState": lan.state, "version": "2.0.13", "bluetoothName": bluetoothName]
+            "sources": sources.count, "connectionLimit": 1, "switchingPolicy": "newestWins", "lanState": lan.state, "version": "2.0.14", "bluetoothName": bluetoothName]
         if !lan.metrics.isEmpty { result["lanMetrics"] = lan.metrics }
         if let source = sources.first {
             result["bluetoothMetrics"] = source.filter { Self.sourceFields.contains($0.key) && $0.value is NSNumber }
@@ -886,8 +914,8 @@ final class BluetoothMixerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, 
     @objc private func showLogs() { NSWorkspace.shared.open(logs.appendingPathComponent("receiver.log")) }
     @objc private func showHelp() {
         NSApp.activate(ignoringOtherApps: true)
-        let alert = NSAlert(); alert.messageText = "声桥 2.0.13"
-        alert.informativeText = "实心图标表示声桥已接管蓝牙。只用局域网时保持空心，一般在静音 3 秒后释放输出，启动较慢的设备会等 16 秒。\n\n蓝牙和 Windows 可以同时播放。在声桥调节蓝牙音量，在 Windows 端调节电脑声音。整体音量用 Mac 系统控制。\n\n开启蓝牙接收后，在音源的蓝牙设置连接“\(bluetoothName)”。关闭蓝牙接收后，可在“蓝牙设置”里修改蓝牙名称。一次只接收一个蓝牙音源。新设备连接时自动断开旧设备并接管声音，无需操作 Mac。可以记住多台设备。关闭“蓝牙设置”里的“允许新蓝牙设备配对”后，已信任设备仍可重连。新设备首次连接需要先允许配对。\n\n“断开后自动关闭蓝牙接收”默认开启。最后一台音源断开 20 秒后恢复系统蓝牙，等待期间可以重连。配对保存在本机。接收期间系统蓝牙耳机、键鼠会断开，关闭或退出后恢复。\n\n感觉声音积压时，可在“蓝牙设置”点“刷新蓝牙音频缓冲”，保留连接并丢弃旧声音。起播缓冲为 32 毫秒。快速输出时，声桥会根据声音到达的节奏自动调节缓冲。蓝牙传输本身仍有延迟。\n\n在“局域网设置”中导出私人配对包，传到 Windows，完整解压并运行 Shengqiao.exe。确认后登录自动连接。安装完请删除配对包。Mac 端可在局域网设置里启用登录启动。局域网输出优先使用已有多输出设备。Windows 端更新到 2.0.12a 后，5.1 和 7.1 会自动混成立体声。\n\n两路音量过大时请分别调低。系统更新可能影响此原生接口的兼容性。"
+        let alert = NSAlert(); alert.messageText = "声桥 2.0.14"
+        alert.informativeText = "实心图标表示声桥已接管蓝牙。只用局域网时保持空心，一般在静音 3 秒后释放输出，启动较慢的设备会等 16 秒。\n\n蓝牙和 Windows 可以同时播放。在声桥调节蓝牙音量，在 Windows 端调节电脑声音。整体音量用 Mac 系统控制。\n\n开启蓝牙接收后，在音源的蓝牙设置连接“\(bluetoothName)”。关闭蓝牙接收后，可在“蓝牙设置”里修改蓝牙名称。一次只接收一个蓝牙音源。新设备连接时自动断开旧设备并接管声音，无需操作 Mac。可以记住多台设备。关闭“蓝牙设置”里的“允许新蓝牙设备配对”后，已记住的设备仍可重连。首次连接或需要重新配对时，请临时允许配对。\n\n“断开后自动关闭蓝牙接收”默认开启。最后一台音源断开 20 秒后恢复系统蓝牙，等待期间可以重连。配对保存在本机。接收期间系统蓝牙耳机、键鼠会断开，关闭或退出后恢复。\n\n感觉声音积压时，可在“蓝牙设置”点“刷新蓝牙音频缓冲”，保留连接并丢弃旧声音。起播缓冲为 32 毫秒。快速输出时，声桥会根据声音到达的节奏自动调节缓冲。蓝牙传输本身仍有延迟。\n\n在“局域网设置”中导出私人配对包，传到 Windows，完整解压并运行 Shengqiao.exe。确认后登录自动连接。安装完请删除配对包。Mac 端可在局域网设置里启用登录启动。局域网输出优先使用已有多输出设备。Windows 端更新到 2.0.12a 后，5.1 和 7.1 会自动混成立体声。\n\n两路音量过大时请分别调低。系统更新可能影响此原生接口的兼容性。"
         alert.addButton(withTitle: "知道了"); alert.runModal()
     }
     @objc private func quitApp() { NSApp.terminate(nil) }

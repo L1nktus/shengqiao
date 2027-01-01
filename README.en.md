@@ -1,5 +1,7 @@
 # 声桥 — Shengqiao
 
+**2.0.14** Check media boundaries and ignore stale volume controls. Remembered non-bonding devices can reconnect. When new pairing is disabled, a bonded device needs its existing key. Temporarily allow pairing if a device needs to pair again. Optional Windows update for multi-interface discovery.
+
 **2.0.13** Includes [@lxhtt’s contribution #1](https://github.com/L1nktus/shengqiao/pull/1) for AVRCP-first volume control and custom Bluetooth names. The Mac menu no longer attenuates Windows audio. Lower system volume before playback if you previously muted or reduced this slider. The Windows sender stays at 2.0.12a.
 
 **2.0.12a** On an already paired PC, exit the tray app and run Shengqiao-Update-2.0.12a.exe from the standalone update. Pairing and login settings are preserved. The sender folds side and rear channels into stereo for both speakers and headphones. Updating only the Mac cannot recover channels discarded by an older sender.
@@ -46,7 +48,7 @@
 
 Use a Mac as a Bluetooth audio receiver and play audio from Nintendo Switch / Switch 2 and other Bluetooth audio sources through the Mac's speakers.
 
-The project started with a simple need: a docked Switch 2 was connected to a monitor without speakers, and the user wanted to hear game audio through a Mac. The current version is **2.0.13**, with single-source Bluetooth playback and automatic takeover by a newly connected device.
+The project started with a simple need: a docked Switch 2 was connected to a monitor without speakers, and the user wanted to hear game audio through a Mac. The current version is **2.0.14**, with single-source Bluetooth playback and automatic takeover by a newly connected device.
 
 ## AI-assisted development and maintenance
 
@@ -66,7 +68,7 @@ Dependencies include BTstack under personal/noncommercial terms. See the license
 
 - A menu bar control for receiving SBC / A2DP audio. By default, system Bluetooth is restored 20 seconds after the last audio source disconnects. This option can be turned off in the menu.
 - Single-source Bluetooth playback: a newly connected device replaces the previous audio source without requiring a manual disconnect on the Mac.
-- Volume, mute, device aliases, and an “Allow new device pairing” option. Trusted devices can reauthenticate when new pairing is disabled.
+- Volume, mute, device aliases, and an “Allow new device pairing” option. When new pairing is disabled, saved keys are protected and remembered non-bonding devices can still reconnect.
 - Source-side AVRCP volume adjusts the received PCM without changing the Mac system volume, using absolute volume or volume-up/down commands.
 - With reception off, use the “蓝牙名称…” menu item to save the Bluetooth name advertised at the next start.
 - Local control commands for an existing SSH / iOS Shortcuts setup. The app does not enable SSH or configure credentials automatically.
@@ -124,7 +126,7 @@ These controls affect Bluetooth only. The client also supports `on` and `off`. C
 
 Original project code is covered by [MIT](LICENSE). **Third-party code and derived files retain their original license terms:**
 
-- [BTstack](https://github.com/bluekitchen/btstack), pinned to commit `51e11ce3692abfe31b4ee3d66cffdeb1ae1626f2`: the [included license](BTSTACK-LICENSE.txt) restricts use to personal, noncommercial purposes; commercial use requires separate licensing arrangements. `sdp_server_trace.c` is derived from this version.
+- [BTstack](https://github.com/bluekitchen/btstack), pinned to commit `51e11ce3692abfe31b4ee3d66cffdeb1ae1626f2`: the [included license](BTSTACK-LICENSE.txt) restricts use to personal, noncommercial purposes; commercial use requires separate licensing arrangements.
 - [PortAudio](https://www.portaudio.com/) 19.7.0: [copyright and license](PORTAUDIO-LICENSE.txt). An arm64 dynamic library is currently included.
 - LAN components include the Go runtime and standard library. See [Go license](GO-LICENSE.txt).
 - SBC codecs and related components: [notices](SBC-NOTICES.txt), [Apache 2.0 text](APACHE-2.0.txt), and the original source-file headers.

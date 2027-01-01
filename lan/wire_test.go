@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"math"
+	"net"
 	"net/netip"
 	"testing"
 	"time"
@@ -281,5 +282,26 @@ func TestConversionQuality(t *testing.T) {
 				t.Fatal("unexpected passband or stopband")
 			}
 		}
+	}
+}
+
+func TestDiscoveryRoutes(t *testing.T) {
+	mask := net.CIDRMask(24, 32)
+	addrs := []net.Addr{
+		&net.IPNet{IP: net.IPv4(192, 168, 1, 2), Mask: mask},
+		&net.IPNet{IP: net.IPv4(192, 168, 1, 8), Mask: mask},
+		&net.IPNet{IP: net.IPv4(192, 168, 2, 3), Mask: mask},
+		&net.IPNet{IP: net.IPv4(203, 0, 113, 9), Mask: mask},
+	}
+	got := broadcastTargets(addrs)
+	if len(got) != 2 || got[0].String() != "192.168.1.255:48572" || got[1].String() != "192.168.2.255:48572" {
+		t.Fatal(got)
+	}
+	host := netip.MustParseAddrPort("192.168.1.3:48572")
+	expiry := time.Now()
+	if directRetry(netip.AddrPort{}, expiry, expiry) || directRetry(host, expiry, expiry.Add(-time.Second)) ||
+		!directRetry(host, expiry, expiry) || !directRetry(host, expiry, expiry.Add(time.Second)) ||
+		directRetry(host, expiry, expiry.Add(2*time.Second)) {
+		t.Fatal("retry timing")
 	}
 }

@@ -24,6 +24,10 @@ with tempfile.TemporaryDirectory(prefix='btm-') as folder:
         assert reply['ok']==ok,(result.returncode,reply)
         assert (result.returncode==0)==ok
         return reply
+    long_path = str(Path(folder)/("x"*120))
+    too_long = subprocess.run([client,"status"], env=dict(environment,BTMIX_TEST_SOCKET=long_path),
+                              capture_output=True,text=True,timeout=5)
+    assert json.loads(too_long.stdout)["code"]=="path_too_long"
     process=launch()
     try:
         assert stat.S_IMODE(Path(address).stat().st_mode)==0o600

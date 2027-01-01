@@ -32,7 +32,7 @@ file(GLOB DECODER ${R}/3rd-party/bluedroid/decoder/srce/*.c)
 file(GLOB ENCODER ${R}/3rd-party/bluedroid/encoder/srce/*.c)
 add_executable(bluetooth-mixer-engine ${SOURCES} ${DECODER} ${ENCODER}
   ${R}/platform/posix/btstack_run_loop_posix.c main.c receiver.c timing.c mixer.c pair_store.c
-  native_channel.c hci_transport_skywalk.c sdp_server_trace.c bluetooth_name.c)
+  native_channel.c hci_transport_skywalk.c ${R}/src/classic/sdp_server.c bluetooth_name.c)
 target_compile_options(bluetooth-mixer-engine PRIVATE -Wall -Wextra -O2)
 # Keep test assertions enabled, including optimized mixer checks.
 
@@ -45,22 +45,22 @@ add_executable(mixer-test mixer_test.c mixer.c)
 target_compile_definitions(mixer-test PRIVATE MIXER_NO_AUDIO)
 target_compile_options(mixer-test PRIVATE -O2 -UNDEBUG -Wall -Wextra -Werror)
 add_executable(pair-store-test pair_store_test.c pair_store.c)
-target_compile_options(pair-store-test PRIVATE -Wall -Wextra -Werror)
+target_compile_options(pair-store-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 add_executable(session-supervisor session_supervisor.c)
 target_compile_options(session-supervisor PRIVATE -Wall -Wextra -Werror)
 add_executable(btmixctl btmixctl.m)
 target_compile_options(btmixctl PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(btmixctl PRIVATE "-framework Foundation")
 add_executable(receiver-policy-test ${SOURCES} ${DECODER} ${ENCODER}
-  ${R}/platform/posix/btstack_run_loop_posix.c receiver_policy_test.c receiver.c timing.c mixer.c pair_store.c sdp_server_trace.c bluetooth_name.c)
+  ${R}/platform/posix/btstack_run_loop_posix.c receiver_policy_test.c receiver.c timing.c mixer.c pair_store.c ${R}/src/classic/sdp_server.c bluetooth_name.c)
 target_compile_definitions(receiver-policy-test PRIVATE MIXER_NO_AUDIO)
-target_compile_options(receiver-policy-test PRIVATE -Wall -Wextra)
+target_compile_options(receiver-policy-test PRIVATE -UNDEBUG -Wall -Wextra)
 set(PAIRING_TEST_SOURCES ${SOURCES})
 list(REMOVE_ITEM PAIRING_TEST_SOURCES ${R}/src/hci.c)
 add_executable(receiver-pairing-test ${PAIRING_TEST_SOURCES} hci_pairing_test_shim.c ${DECODER} ${ENCODER}
-  ${R}/platform/posix/btstack_run_loop_posix.c receiver_pairing_test.c receiver.c timing.c mixer.c pair_store.c sdp_server_trace.c bluetooth_name.c)
+  ${R}/platform/posix/btstack_run_loop_posix.c receiver_pairing_test.c receiver.c timing.c mixer.c pair_store.c ${R}/src/classic/sdp_server.c bluetooth_name.c)
 target_compile_definitions(receiver-pairing-test PRIVATE MIXER_NO_AUDIO)
-target_compile_options(receiver-pairing-test PRIVATE -Wall -Wextra)
+target_compile_options(receiver-pairing-test PRIVATE -UNDEBUG -Wall -Wextra)
 
 add_executable(timing-replay replay.c mixer.c)
 target_compile_definitions(timing-replay PRIVATE MIXER_NO_AUDIO OFFLINE_REPLAY)

@@ -15,6 +15,8 @@ import (
 	"unsafe"
 )
 
+const senderVersion = "2.0.14"
+
 func systemDLL(name string) *syscall.LazyDLL {
 	return syscall.NewLazyDLL(filepath.Join(os.Getenv("SystemRoot"), "System32", name))
 }
@@ -183,7 +185,7 @@ func main() {
 	defer syscall.CloseHandle(syscall.Handle(handle))
 	if setup {
 		if strings.HasPrefix(strings.ToLower(filepath.Base(self)), "shengqiao-update-") {
-			if !box("更新声桥 Windows 发送端至 2.0.12a 并启动？保留当前配对和登录启动设置。连接后将发送系统播放声音，包括通知和通话。", true) {
+			if !box("更新声桥 Windows 发送端至 "+senderVersion+" 并启动？保留当前配对和登录启动设置。连接后将发送系统播放声音，包括通知和通话。", true) {
 				return
 			}
 			if !updateSender(self, dir) {
@@ -354,7 +356,7 @@ func tray(k secret, keyfile, exe string) {
 			add := func(flags, id uintptr, s string) {
 				user.NewProc("AppendMenuW").Call(menu, flags, id, uintptr(unsafe.Pointer(text(s))))
 			}
-			add(1, 0, "声桥 2.0.12a  ·  "+state.Load().(string))
+			add(1, 0, "声桥 "+senderVersion+"  ·  "+state.Load().(string))
 			add(0x800, 0, "")
 			if cancel == nil {
 				add(0, 1, "恢复发送")

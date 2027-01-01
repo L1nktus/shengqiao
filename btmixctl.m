@@ -70,6 +70,7 @@ int main(int argc,char **argv){@autoreleasepool{
     const char *test=getenv("BTMIX_TEST_SOCKET");if(test)path=@(test);
 #endif
     int fd=connect_control(path);
+    if(fd<0 && errno==ENAMETOOLONG)return failure(@"path_too_long",@"主目录路径太长，快捷指令不可用，请使用声桥菜单");
     if(fd<0){
 #ifdef BTMIX_TEST_SOCKET
         return failure(@"not_running",@"Test host is not running");

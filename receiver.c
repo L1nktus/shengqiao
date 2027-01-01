@@ -157,32 +157,46 @@ void receiver_status(void) {
 
 static void media(uint8_t seid,uint8_t *packet,uint16_t size) {
     endpoint *e=endpoint_for_seid(seid);
-    if (!e || e->cid!=active_cid || !e->source || !e->playing || size<13 || (packet[0]>>6)!=2) return;
+    if (!e || !active_cid || e->cid!=active_cid || !e->source || !e->playing) return;
+    if (size<13 || (packet[0]>>6)!=2) goto invalid;
     size_t offset=12+4*(packet[0]&15),end=size;
-    if (offset>=end) return;
+    // Keep offset <= end throughout. Drop any pending fragments on a
+    // malformed header so the next complete frame can start cleanly.
+    if (offset>=end) goto invalid;
     if (packet[0]&0x10) {
-        if (offset+4>end) return;
-        offset+=4+4*(size_t)big_endian_read_16(packet,(int)offset+2);
+        if (end-offset<4) goto invalid;
+        size_t extra=4u*(size_t)big_endian_read_16(packet,(int)offset+2);
+        offset+=4;
+        if (extra>end-offset) goto invalid;
+        offset+=extra;
     }
     if (packet[0]&0x20) {
-        unsigned padding=packet[end-1]; if (!padding || padding>end-offset) return; end-=padding;
+        unsigned padding=packet[end-1];
+        if (!padding || padding>end-offset) goto invalid;
+        end-=padding;
     }
-    if (offset>=end) return;
+    if (offset>=end) goto invalid;
     uint8_t header=packet[offset++];
-    size_t bytes=end-offset;
+    size_t bytes=end-offset; // bounded by uint16_t size
+    if (!bytes) goto invalid;
     if (header&0x80) {
         uint16_t sequence=big_endian_read_16(packet,2);
         if (header&0x40) e->fragment_size=0;
         else if (!e->fragment_size || sequence!=(uint16_t)(e->fragment_sequence+1)) { e->fragment_size=0; return; }
-        if (e->fragment_size+bytes>sizeof(e->fragment)) { e->fragment_size=0; return; }
+        if (e->fragment_size>sizeof(e->fragment) ||
+            bytes>sizeof(e->fragment)-e->fragment_size) goto invalid;
         memcpy(e->fragment+e->fragment_size,packet+offset,bytes); e->fragment_size+=bytes;
         e->fragment_sequence=sequence;
         if (header&0x20) {
             e->codec->decode_signed_16(&e->decoder,0,e->fragment,(uint16_t)e->fragment_size); e->fragment_size=0;
         }
-    } else if ((header&15) && bytes) {
-        e->codec->decode_signed_16(&e->decoder,0,packet+offset,(uint16_t)bytes);
+    } else {
+        e->fragment_size=0;
+        if (header&15) e->codec->decode_signed_16(&e->decoder,0,packet+offset,(uint16_t)bytes);
     }
+    return;
+invalid:
+    e->fragment_size=0;
 }
 
 static void a2dp_events(uint8_t type,uint16_t channel,uint8_t *packet,uint16_t size) {
@@ -196,11 +210,12 @@ static void a2dp_events(uint8_t type,uint16_t channel,uint8_t *packet,uint16_t s
             bd_addr_t address;
             a2dp_subevent_signaling_connection_established_get_bd_addr(packet,address);
             if(requested_peer_valid && bd_addr_cmp(address,requested_peer)) { a2dp_sink_disconnect(cid);break; }
+            if (!cid) break;
+            if (create_endpoint()) { a2dp_sink_disconnect(cid);break; }
             peer *p=peer_for_address(address);
             if (!p) { a2dp_sink_disconnect(cid);break; }
             p->cid=cid;
             active_cid=cid;
-            if(create_endpoint()) { a2dp_sink_disconnect(cid);active_cid=0; }
             receiver_status(); break;
         }
         case A2DP_SUBEVENT_SIGNALING_MEDIA_CODEC_SBC_CONFIGURATION:
@@ -255,12 +270,20 @@ static void avrcp_events(uint8_t type,uint16_t channel,uint8_t *packet,uint16_t 
         if(size<14)return;
         if(avrcp_subevent_connection_established_get_status(packet))return;
         bd_addr_t address;avrcp_subevent_connection_established_get_bd_addr(packet,address);
-        peer *p=peer_for_address(address);
-        if(p) {
-            p->avrcp=avrcp_subevent_connection_established_get_avrcp_cid(packet);
-            avrcp_target_support_event(p->avrcp,AVRCP_NOTIFICATION_EVENT_VOLUME_CHANGED);
-            avrcp_target_volume_changed(p->avrcp,(uint8_t)p->remote);
+        uint16_t cid=avrcp_subevent_connection_established_get_avrcp_cid(packet);
+        if (!cid) return;
+        if (requested_peer_valid && bd_addr_cmp(address,requested_peer)) {
+            avrcp_disconnect(cid);return;
         }
+        peer *p=peer_for_address(address);
+        if (!p) { avrcp_disconnect(cid);return; }
+        uint16_t previous=p->avrcp;
+        if (previous==cid) return;
+        p->avrcp=cid;
+        avrcp_target_support_event(cid,AVRCP_NOTIFICATION_EVENT_VOLUME_CHANGED);
+        avrcp_target_volume_changed(cid,(uint8_t)p->remote);
+        // Publish the new ID before disconnecting: release may be synchronous.
+        if (previous) avrcp_disconnect(previous);
     } else if(packet[2]==AVRCP_SUBEVENT_CONNECTION_RELEASED) {
         if(size<5)return;
         peer *p=peer_for_avrcp(avrcp_subevent_connection_released_get_avrcp_cid(packet));
@@ -268,16 +291,21 @@ static void avrcp_events(uint8_t type,uint16_t channel,uint8_t *packet,uint16_t 
     }
     receiver_status();
 }
+static peer *volume_peer(uint16_t cid) {
+    peer *p=peer_for_avrcp(cid);
+    if (p && requested_peer_valid && bd_addr_cmp(p->address,requested_peer)) return NULL;
+    return p;
+}
 static void target_events(uint8_t type,uint16_t channel,uint8_t *packet,uint16_t size) {
     (void)channel;
     if(type!=HCI_EVENT_PACKET || size<3 || packet[0]!=HCI_EVENT_AVRCP_META)return;
     peer *p=NULL;
     if(packet[2]==AVRCP_SUBEVENT_NOTIFICATION_VOLUME_CHANGED) {
         if(size<7)return;
-        p=peer_for_avrcp(avrcp_subevent_notification_volume_changed_get_avrcp_cid(packet));
+        p=volume_peer(avrcp_subevent_notification_volume_changed_get_avrcp_cid(packet));
         if(p)p->remote=avrcp_subevent_notification_volume_changed_get_absolute_volume(packet);
     } else if(packet[2]==AVRCP_SUBEVENT_OPERATION && size>=8 && avrcp_subevent_operation_get_button_pressed(packet)) {
-        p=peer_for_avrcp(avrcp_subevent_operation_get_avrcp_cid(packet));
+        p=volume_peer(avrcp_subevent_operation_get_avrcp_cid(packet));
         if(p) {
             unsigned op=avrcp_subevent_operation_get_operation_id(packet);
             if(op==AVRCP_OPERATION_ID_VOLUME_UP)p->remote=p->remote>114?127:p->remote+13;
@@ -300,7 +328,15 @@ static void pairing_handler(uint8_t type,uint16_t channel,uint8_t *packet,uint16
             gap_disconnect(little_endian_read_16(packet,3));
     } else if(packet[0]==HCI_EVENT_USER_CONFIRMATION_REQUEST && size>=12) {
         hci_event_user_confirmation_request_get_bd_addr(packet,address);
-        if(accepting_pairing || pair_store_is_trusted(address))gap_ssp_confirmation_response(address);else gap_ssp_confirmation_negative(address);
+        // A remembered, non-bonding source can still confirm on reconnect.
+        // A bonded source must use its existing key while new pairing is off.
+        if (accepting_pairing || (pair_store_is_trusted(address) && !pair_store_has_key(address))) {
+            gap_ssp_confirmation_response(address);
+        } else {
+            gap_ssp_confirmation_negative(address);
+            if (pair_store_has_key(address))
+                puts("{\"event\":\"pairing_required\",\"message\":\"设备需要重新配对，请临时允许新蓝牙设备配对后重试\"}");
+        }
     } else if(packet[0]==HCI_EVENT_SIMPLE_PAIRING_COMPLETE && size>=9 && packet[2]==0) {
         hci_event_simple_pairing_complete_get_bd_addr(packet,address);
         if(hci_connection_for_bd_addr_and_type(address,BD_ADDR_TYPE_ACL) &&
@@ -310,7 +346,10 @@ static void pairing_handler(uint8_t type,uint16_t channel,uint8_t *packet,uint16
     }
 }
 
-void receiver_initial_pairing(int enabled) { accepting_pairing=enabled!=0; }
+void receiver_initial_pairing(int enabled) {
+    accepting_pairing=enabled!=0;
+    pair_store_allow_pairing(accepting_pairing);
+}
 int receiver_init(const char *speaker) {
     gap_register_classic_connection_filter(accept_and_take_over);
     speaker_name=speaker;l2cap_init();sdp_init();a2dp_sink_init();avrcp_init();avrcp_controller_init();avrcp_target_init();
@@ -347,11 +386,12 @@ void receiver_command(const char *command) {
     else if(sscanf(command,"SOURCE %u %u",&id,&value)==2 && value<=100) {
         peer *p=peer_for_cid((uint16_t)id);if(p){p->volume=value;sync_volume(p);}
     } else if(sscanf(command,"PAIRING %u",&value)==1 && value<=1) {
-        accepting_pairing=(int)value;gap_discoverable_control(accepting_pairing);
+        receiver_initial_pairing((int)value);gap_discoverable_control(accepting_pairing);
     }
     mixer_set_master(master_volume,gain);
 }
 void receiver_shutdown(void) {
+    requested_peer_valid=0;active_cid=0;
     mixer_audio_close();audio_open=0;
     for(endpoint *e=endpoints;e;) { endpoint *next=e->next;mixer_source_destroy(e->source);free(e);e=next; }endpoints=NULL;
     for(peer *p=peers;p;) { peer *next=p->next;free(p);p=next; }peers=NULL;

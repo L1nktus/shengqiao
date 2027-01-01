@@ -14,6 +14,8 @@ static record *records;
 static size_t record_count;
 static char folder[PATH_MAX], filename[PATH_MAX];
 static int healthy = 1;
+static int pairing_allowed = 1;
+void pair_store_allow_pairing(int enabled) { pairing_allowed = enabled != 0; }
 static bd_addr_t *trusted;
 static size_t trusted_count;
 static char trust_filename[PATH_MAX];
@@ -97,6 +99,9 @@ static size_t find(const bd_addr_t address) {
     for (size_t i = 0; i < record_count; i++) if (!memcmp(records[i].address, address, 6)) return i;
     return record_count;
 }
+int pair_store_has_key(const bd_addr_t address) {
+    return healthy && find(address) != record_count;
+}
 static void db_open(void) {}
 static void db_close(void) {}
 static int get(bd_addr_t address, link_key_t key, link_key_type_t *type) {
@@ -105,7 +110,8 @@ static int get(bd_addr_t address, link_key_t key, link_key_type_t *type) {
     memcpy(key, records[index].key, 16); *type = (link_key_type_t)records[index].type; return 1;
 }
 static void put(bd_addr_t address, link_key_t key, link_key_type_t type) {
-    if (!healthy) return;
+    // A failed reconnect must not erase or silently replace a saved bond.
+    if (!healthy || !pairing_allowed) return;
     size_t index = find(address);
     if (index == record_count) {
         record *grown = realloc(records, (record_count + 1) * sizeof(record));
@@ -117,7 +123,8 @@ static void put(bd_addr_t address, link_key_t key, link_key_type_t type) {
     if (healthy) pair_store_trust(address);
 }
 static void remove_key(bd_addr_t address) {
-    if (!healthy) return;
+    // A failed reconnect must not erase or silently replace a saved bond.
+    if (!healthy || !pairing_allowed) return;
     size_t index = find(address);
     if (index == record_count) return;
     memmove(&records[index], &records[index+1], (record_count - index - 1) * sizeof(record));

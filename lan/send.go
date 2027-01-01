@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/netip"
+	"slices"
 	"sync/atomic"
 	"time"
 )
@@ -11,8 +12,12 @@ import (
 // The Windows sender needs no listening service. It probes local IPv4
 // broadcasts from an ephemeral socket and streams only to a verified reply.
 func broadcasts() []netip.AddrPort {
-	out := []netip.AddrPort{}
 	addrs, _ := net.InterfaceAddrs()
+	return broadcastTargets(addrs)
+}
+
+func broadcastTargets(addrs []net.Addr) []netip.AddrPort {
+	var out []netip.AddrPort
 	for _, addr := range addrs {
 		ipnet, ok := addr.(*net.IPNet)
 		if !ok || len(ipnet.Mask) != 4 {
@@ -27,8 +32,9 @@ func broadcasts() []netip.AddrPort {
 			bc[i] = ip[i] | ^ipnet.Mask[i]
 		}
 		a := netip.AddrFrom4(bc)
-		if a.IsPrivate() {
-			out = append(out, netip.AddrPortFrom(a, port))
+		target := netip.AddrPortFrom(a, port)
+		if a.IsPrivate() && !slices.Contains(out, target) {
+			out = append(out, target)
 		}
 	}
 	return out
@@ -48,6 +54,14 @@ type datagrams interface {
 	Close() error
 	WriteToUDPAddrPort([]byte, netip.AddrPort) (int, error)
 	ReadFromUDPAddrPort([]byte) (int, netip.AddrPort, error)
+}
+
+// With multiple adapters the OS may pick different source addresses for
+// discovery and audio. On the first two ticks after expiry try the verified
+// Mac directly, so discovery can use the same route as subsequent audio.
+// Then fall back to broadcast if the Mac has moved. No lease is extended here.
+func directRetry(dest netip.AddrPort, expires, now time.Time) bool {
+	return dest.IsValid() && !now.Before(expires) && now.Sub(expires) < 2*time.Second
 }
 
 func runSender(ctx context.Context, conn datagrams, key secret, discover func() []netip.AddrPort, capture captureFunc, notify func(string)) {
@@ -100,6 +114,10 @@ func runSender(ctx context.Context, conn datagrams, key secret, discover func() 
 		}
 		stop()
 		notify("等待 Mac")
+		if directRetry(t.dest, t.expires, time.Now()) {
+			conn.WriteToUDPAddrPort(b, t.dest)
+			return
+		}
 		for _, a := range discover() {
 			conn.WriteToUDPAddrPort(b, a)
 		}

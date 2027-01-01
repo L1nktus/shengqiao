@@ -4,6 +4,7 @@
 #include "pair_store.h"
 #include "receiver.h"
 #include <assert.h>
+#include <string.h>
 #include <stdio.h>
 void pairing_test_working(void);
 void pairing_test_drain(void);
@@ -58,6 +59,25 @@ int main(int argc,char **argv){
     receive_packet(HCI_EVENT_PACKET,disconnected,sizeof(disconnected));
     request(a);assert(hci_connection_for_bd_addr_and_type(a,BD_ADDR_TYPE_ACL));
     connected(a,0x43);confirm(a,0x042c);assert(pair_store_trusted_count()==1);
+    /* Bonded sources keep using their saved key. An unsuccessful attempt
+     * with pairing disabled cannot delete or replace the working key. */
+    const btstack_link_key_db_t *db=pair_store_instance();
+    link_key_t first={1},next={2},stored;
+    link_key_type_t type;
+    receiver_command("PAIRING 1");
+    db->put_link_key(a,first,(link_key_type_t)4);
+    assert(pair_store_has_key(a));
+    receiver_command("PAIRING 0");
+    confirm(a,0x042d);
+    db->delete_link_key(a);db->put_link_key(a,next,(link_key_type_t)4);
+    db->put_link_key(b,next,(link_key_type_t)4);
+    db->set_local_bd_addr(local);
+    assert(db->get_link_key(a,stored,&type) && !memcmp(first,stored,sizeof(first)));
+    assert(!pair_store_has_key(b) && !pair_store_is_trusted(b));
+    receiver_command("PAIRING 1");confirm(a,0x042c);
+    db->put_link_key(a,next,(link_key_type_t)4);
+    assert(db->get_link_key(a,stored,&type) && !memcmp(next,stored,sizeof(next)));
+    puts("PASS: closed pairing protects saved bonds, explicit re-pair allowed");
     /* Unknown peer admitted while on, but pairing closed before confirmation. */
     receiver_command("PAIRING 1");request(b);connected(b,0x42);
     receiver_command("PAIRING 0");confirm(b,0x042d);assert(!pair_store_is_trusted(b));

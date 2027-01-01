@@ -1,3 +1,13 @@
+# 声桥 2.0.14 · 2027-01-01 · 本机候选版
+
+以 2.0.13 为基线。校验音频包中的扩展长度、尾部填充和分片容量，遇到无效数据清掉未完成的分片，后续完整帧可以继续解码。保留原来的解码、混音、起播、断流补音策略和蓝牙控制器恢复流程。先准备音频端点，再宣布新连接为当前音源。忽略旧设备的迟到音量命令，淘汰不属于当前设备或已被替代的音量控制通道。
+
+新配对关闭时，已有长期密钥可读，禁止自动改写和删除。对要求重新配对的已绑定设备拒绝自动确认，菜单提示临时开启配对。保留仅按地址记住的设备的重连路径，避免强制无绑定音源每次重新配对。地址本身不证明身份，接管仍在连接请求时触发，不能保证同地址的尝试完全不会打断现有播放。未改变单音源、新设备接管及陌生地址拒绝策略。升级不迁移配对记录。
+
+改用固定版本 BTstack 自带的 SDP 源文件，去除重复副本和常规报文打印，保留错误与恢复状态。日志使用目录描述符和追加写，拒绝链接和非普通文件，用原子重命名轮换。控制路径超长时给出明确提示，菜单仍可用。Windows 托盘和升级提示共用版本常量，重复广播目标只发送一次，连接超时后先用上次确认的地址尝试两秒，再广播。Mac 地址变化时可能多等两秒，未放宽来源检查，不保证所有跨网段路由可用。Windows 仍未数字签名，独立更新文件请保留原名。
+
+本机构建和完整 verify.sh 通过。临时配对库验证无绑定重连、有密钥重配拒绝、保护持久化记录、显式允许重配、陌生设备不接管。receiver-control-test 验证正常帧、扩展与填充、截断、分片、恢复和旧控制释放。另用 Clang 地址与未定义行为检测运行控制和存储测试。七组菜单模拟覆盖日志链接和轮换，控制客户端测试超长路径。局域网发现、认证、降混和格式测试另跑 go test -race。未启动真实蓝牙接收，NS2 真机重连、实际音质和 Windows 多网卡恢复待验证。回退基线 2.0.13。
+
 # 声桥 2.0.13 · 2027-01-01
 
 基于 2.0.12a 整合 [lxhtt 的 PR #1](https://github.com/L1nktus/shengqiao/pull/1)。保留当前单音源接管、配对开关、独立局域网接收、原有的补音统计。控制与音频通道按设备地址关联，先到的音量只应用于同一设备。最后一条通道释放时清理，悬停蓝牙音量标签查看控制状态。
@@ -432,7 +442,7 @@ Pairing tests must use a fresh temporary directory and synthetic keys only. Run 
 - HCI/ACL channels are looked up dynamically in IORegistry. `native_channel.c` uses the private Skywalk channel ABI; no guessed kernel offsets, system binary patches, SIP changes or daemon unloads.
 - Receiver dynamically provisions SBC A2DP endpoints, has per-peer AVRCP volume state, and persists its own link keys atomically per local controller. More than one actual link is verified; maximum physical concurrency is not established.
 - Windows 11 service negotiation failed with unused ERTM capability advertisement enabled. Disabling `ENABLE_L2CAP_ENHANCED_RETRANSMISSION_MODE` and refreshing Windows service enumeration resolved this on the tested PC. Existing SDP records were queried successfully and playback was manually confirmed.
-- `sdp_server_trace.c` is a copy of the pinned upstream `src/classic/sdp_server.c` with metadata-only diagnostic logging. L2CAP trace logs signaling only. No media or link-key bytes are logged. `vendor/btstack` is an otherwise unmodified upstream subset, pinned in `vendor/versions.json`.
+- As of 2.0.14 the receiver builds the pinned upstream SDP server directly. The local SDP, L2CAP, link and HCI trace prints were removed.
 - Per-source decoded queues start at 30 ms. Actual starvation raises only the affected target in 15 ms steps, capped at 90 ms. Queues above a fixed 160 ms stale-data bound trim to target. A stream stopping/disconnecting restores the last playing survivor to 30 ms and trims its queue; FLUSH empties current decoded queues and partial media fragments and restores 30 ms while preserving pairing/connections/volume. The guard is larger than in 1.0 because the old 80 ms bound repeatedly clipped normal delivery bursts in the reported concurrent playback session. It does not flush source-device or controller queues or promise an end-to-end latency value.
 - `outputMs` uses PortAudio output timing, not a loopback or acoustic latency measurement. Diagnostic queue counters are audio correctness data, not power/CPU benchmarks.
 

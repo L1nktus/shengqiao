@@ -8,12 +8,6 @@ static btstack_data_source_t hci_source, acl_source;
 static void (*packet_handler)(uint8_t, uint8_t *, uint16_t);
 static int fault;
 static uint8_t storage[HCI_INCOMING_PRE_BUFFER_SIZE + HCI_ACL_PAYLOAD_SIZE + 8];
-static void trace_signal(const char *direction,const uint8_t *packet,int size) {
-    if(size<8 || little_endian_read_16(packet,6)!=1 || (packet[1]&0x30)==0x10)return;
-    printf("L2CAP_%s_SIGNAL handle=%04x bytes=%d data=",direction,little_endian_read_16(packet,0)&0x0fff,size);
-    for(int i=8;i<size && i<56;i++)printf("%02x",packet[i]);puts("");
-}
-
 static void receive_data(btstack_data_source_t *source, btstack_data_source_callback_type_t callback) {
     (void)callback;
     native_channel *channel = source == &hci_source ? hci : acl;
@@ -29,9 +23,6 @@ static void receive_data(btstack_data_source_t *source, btstack_data_source_call
             fprintf(stderr, "NATIVE_RX_INVALID type=%u size=%d\n", type, size);
             fault = 1; btstack_run_loop_trigger_exit(); break;
         }
-        if (type == HCI_EVENT_PACKET && packet[0] == HCI_EVENT_COMMAND_COMPLETE && size >= 6)
-            printf("HCI_COMPLETE opcode=%04x status=%u\n", little_endian_read_16(packet, 3), packet[5]);
-        if (type == HCI_ACL_DATA_PACKET) trace_signal("RX",packet,size);
         packet_handler(type, packet, (uint16_t)size);
     }
 }
@@ -74,10 +65,8 @@ static int send_packet(uint8_t type, uint8_t *packet, int size) {
             fprintf(stderr, "BLOCKED_VENDOR_OPCODE %04x\n", opcode);
             fault = 1; btstack_run_loop_trigger_exit(); return -1;
         }
-        printf("HCI_TX opcode=%04x bytes=%d\n", opcode, size);
         channel = hci;
     } else if (type == HCI_ACL_DATA_PACKET) {
-        trace_signal("TX",packet,size);
         channel = acl;
     } else return -1;
     if (!channel || native_channel_send(channel, packet, (size_t)size)) {

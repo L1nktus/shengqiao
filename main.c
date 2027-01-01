@@ -58,12 +58,6 @@ static void state_event(uint8_t type,uint16_t channel,uint8_t *packet,uint16_t s
         printf("{\"event\":\"ready\",\"name\":%s}\n",bluetooth_name_json());receiver_status();
     } else if(packet[0]==BTSTACK_EVENT_POWERON_FAILED) {
         puts("{\"event\":\"error\",\"message\":\"控制器无法初始化，将恢复系统蓝牙\"}");btstack_run_loop_trigger_exit();
-    } else if(packet[0]==HCI_EVENT_CONNECTION_COMPLETE && size>=5) {
-        printf("LINK_CONNECTED handle=%04x status=%u\n",little_endian_read_16(packet,3),packet[2]);
-    } else if(packet[0]==HCI_EVENT_DISCONNECTION_COMPLETE && size>=6) {
-        printf("LINK_DISCONNECTED handle=%04x reason=%u\n",little_endian_read_16(packet,3),packet[5]);
-    } else if(packet[0]==HCI_EVENT_AUTHENTICATION_COMPLETE_EVENT && size>=5) {
-        printf("LINK_AUTH handle=%04x status=%u\n",little_endian_read_16(packet,3),packet[2]);
     }
 }
 static void on_signal(int number){(void)number;interrupted=1;}

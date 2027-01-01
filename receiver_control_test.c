@@ -11,6 +11,10 @@
 static btstack_packet_handler_t audio_handler,control_handler,volume_handler;
 static avdtp_stream_endpoint_t fake_endpoint;
 static unsigned supported_events,notified_volume;
+static uint16_t disconnected_control;
+uint8_t avrcp_disconnect(uint16_t cid) { disconnected_control=cid;return 0; }
+void pair_store_allow_pairing(int enabled) { (void)enabled; }
+int pair_store_has_key(const bd_addr_t addr) { (void)addr;return 0; }
 static char advertised_name[65],service_name[65];
 static uint8_t advertised_inquiry[240];
 
@@ -120,6 +124,43 @@ static void expect_pcm(unsigned remote) {
     double expected=10000.0*remote/127;
     for (unsigned i=0;i<960;i++)assert(fabs(output[i]-expected)<1);
 }
+/* Validate the receiver/decoder contract without opening an audio device. */
+static unsigned decoded;
+static void verify_payload(void *context,uint8_t status,const uint8_t *data,uint16_t size) {
+    (void)context;
+    assert(!status && size==2 && data[0]==42 && data[1]==43);
+    decoded++;
+}
+static void test_media(void) {
+    static const btstack_sbc_decoder_t decoder={.decode_signed_16=verify_payload};
+    endpoint *e=endpoints;
+    e->codec=&decoder;e->playing=1;
+    uint8_t frame[15]={0x80};
+    frame[12]=1;frame[13]=42;frame[14]=43;
+    media(e->seid,frame,sizeof(frame));
+    assert(decoded==1);
+    // A valid extension and padding must not change the decoded payload.
+    uint8_t extended[25]={0xb0};
+    extended[15]=1;extended[20]=1;extended[21]=42;extended[22]=43;extended[24]=2;
+    media(e->seid,extended,sizeof(extended));
+    assert(decoded==2);
+    for (unsigned n=0;n<23;n++) media(e->seid,extended,(uint16_t)n);
+    assert(decoded==2);
+    uint8_t part[14]={0x80};
+    part[12]=0xc0;part[13]=42;
+    media(e->seid,part,sizeof(part));
+    assert(e->fragment_size==1);
+    part[3]=1;part[12]=0xa0;part[13]=43;
+    media(e->seid,part,sizeof(part));
+    assert(decoded==3 && !e->fragment_size);
+    e->fragment_size=sizeof(e->fragment);e->fragment_sequence=0;
+    media(e->seid,part,sizeof(part));
+    assert(decoded==3 && !e->fragment_size);
+    media(e->seid,frame,sizeof(frame));
+    assert(decoded==4);
+    e->playing=0;
+    puts("PASS: media boundaries, extension, padding, fragments, clean recovery");
+}
 static void test_volume(void) {
     assert(receiver_init("synthetic speaker")==0);
     /* Reproduce AVRCP-before-A2DP: volume can arrive before audio exists. */
@@ -128,7 +169,7 @@ static void test_volume(void) {
     assert(supported_events==1 && notified_volume==127);
     absolute_volume(21,64);assert(peer_for_avrcp(21)->remote==64);
     audio_connected(11);assert(peer_for_cid(11)==peer_for_avrcp(21));
-    attach_pcm(11);expect_pcm(64);
+    attach_pcm(11);test_media();expect_pcm(64);
     absolute_volume(21,0);expect_pcm(0);
     absolute_volume(21,127);expect_pcm(127);
     /* Relative volume commands and their releases must not double-apply. */
@@ -158,7 +199,14 @@ static void test_volume(void) {
     released(0,22);control_connected(23);assert(notified_volume==63);
     absolute_volume(22,0);expect_pcm(63);
     absolute_volume(23,0);expect_pcm(0);
-    released(1,13);released(0,23);assert(!peers);
+    control_connected(24);assert(disconnected_control==23);
+    released(0,23);absolute_volume(23,127);expect_pcm(0);
+    absolute_volume(24,64);expect_pcm(64);
+    bd_addr_copy(requested_peer,address);requested_peer_valid=1;
+    control_handler(HCI_EVENT_PACKET,0,other,sizeof(other));
+    assert(disconnected_control==31 && !peer_for_avrcp(31));
+    expect_pcm(64);
+    released(1,13);released(0,24);assert(!peers);
     receiver_shutdown();
     puts("PASS: both profile orders; early volume; absolute mute/max; relative press/release and clamps; unrelated ID; audio/control reconnects; actual PCM amplitude.");
 }
