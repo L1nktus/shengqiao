@@ -190,6 +190,15 @@ final class BluetoothMixerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, 
     private let refreshItem = NSMenuItem(title: "刷新蓝牙音频缓冲", action: #selector(refreshBuffers), keyEquivalent: "")
     private let pairedItem = NSMenuItem(title: "已记住 0 台设备", action: nil, keyEquivalent: "")
     private let manageItem = NSMenuItem(title: "管理已记住的设备…", action: #selector(manageDevices), keyEquivalent: "")
+    private let bluetoothNameItem = NSMenuItem(title: "蓝牙名称…", action: #selector(renameBluetooth), keyEquivalent: "")
+    private var bluetoothName: String {
+        guard let value = settings.string(forKey: "bluetoothName"), !value.isEmpty,
+              value.utf8.count <= 64, !value.contains("00:00:00:00:00:00"),
+              value.rangeOfCharacter(from: CharacterSet.controlCharacters.union(.newlines)) == nil else {
+            return "Mac Switch Speaker"
+        }
+        return value
+    }
     private let pairingItem = NSMenuItem(title: "允许新蓝牙设备配对", action: #selector(togglePairing), keyEquivalent: "")
     private let autoStopItem = NSMenuItem(title: "断开后自动关闭蓝牙接收", action: #selector(toggleAutoStop), keyEquivalent: "")
     private let renameItem = NSMenuItem(title: "设置音源备注…", action: #selector(renameSource), keyEquivalent: "")
@@ -261,6 +270,7 @@ final class BluetoothMixerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, 
     private func logEvent(_ object: [String: Any]) {
         guard let event = object["event"] as? String else { return }
         var safe = object
+        if event == "ready" { safe.removeValue(forKey: "name") }
         if event == "sources" {
             let peers = object["sources"] as? [[String: Any]] ?? []
             // A change of buffer target alone is routine. Record transitions
@@ -347,13 +357,15 @@ final class BluetoothMixerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, 
         menu.addItem(toggleItem)
         lan.addReceiver(to: menu)
         menu.addItem(volumeSection)
-        lan.addVolume(to: menu)
+        volumeSection.isHidden = true
 
         menu.addItem(.separator())
         let bluetooth = NSMenu()
         bluetooth.autoenablesItems = false
         pairedItem.isEnabled = false
         bluetooth.addItem(pairedItem)
+        bluetoothNameItem.target = self
+        bluetooth.addItem(bluetoothNameItem)
         manageItem.target = self
         bluetooth.addItem(manageItem)
         renameItem.target = self
@@ -372,7 +384,7 @@ final class BluetoothMixerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, 
         lan.addSettings(to: menu)
         menu.addItem(.separator())
         let help = NSMenu()
-        help.addItem(withTitle: "使用说明 · 声桥 2.0.12a", action: #selector(showHelp), keyEquivalent: "").target = self
+        help.addItem(withTitle: "使用说明 · 声桥 2.0.13", action: #selector(showHelp), keyEquivalent: "").target = self
         help.addItem(withTitle: "查看诊断日志", action: #selector(showLogs), keyEquivalent: "").target = self
         menu.addItem(withTitle: "帮助与诊断", action: nil, keyEquivalent: "").submenu = help
         menu.addItem(withTitle: "退出并恢复蓝牙", action: #selector(quitApp), keyEquivalent: "q").target = self
@@ -406,6 +418,8 @@ final class BluetoothMixerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, 
         if bluetoothRow.toolTip != hint { bluetoothRow.toolTip = hint }
         refreshItem.isEnabled = ready && !sources.isEmpty
         let canManage = phase == "off" && runner == nil
+        bluetoothNameItem.isEnabled = canManage && !receiving.desired
+        bluetoothNameItem.toolTip = "当前广播名称：" + bluetoothName + "。关闭蓝牙接收后可修改。"
         if manageItem.isEnabled != canManage {
             manageItem.isEnabled = canManage
             manageItem.title = canManage ? "管理已记住的设备…" : "关闭蓝牙接收后可管理设备"
@@ -432,6 +446,7 @@ final class BluetoothMixerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, 
                 identities[id] = address
             }
         }
+        volumeSection.isHidden = identities.isEmpty
         if identities != appliedSources {
             for item in sourceItems { menu.removeItem(item) }
             sourceItems.removeAll()
@@ -463,14 +478,60 @@ final class BluetoothMixerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, 
             let text = "蓝牙音量 · \(name)"
             if row.label.stringValue != text {
                 row.label.stringValue = text
-                row.label.toolTip = "\(name) · \(address)"
                 row.slider.setAccessibilityLabel(text)
             }
+            let status = sources.first { ($0["id"] as? Int) == id }
+            let remote = status?["remote"] as? Int ?? 127
+            let control = status?["volumeControlConnected"] as? Bool ?? false
+            row.label.toolTip = "\(name) · \(address)\n设备端蓝牙音量：\((remote * 100 + 63) / 127)%\n音量控制通道：\(control ? "已连接" : "未连接")"
             if NSEvent.pressedMouseButtons == 0 { row.update(sourceVolumes[address] ?? 100) }
         }
     }
     @objc private func toggle() { receiving.toggle() }
     @objc private func refreshBuffers() { send("FLUSH") }
+    @objc private func renameBluetooth() {
+        guard receiving.phase == .off, !receiving.desired else { return }
+        menu.cancelTrackingWithoutAnimation()
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in self?.showBluetoothNameDialog() }
+    }
+    private func showBluetoothNameDialog() {
+        guard receiving.phase == .off, !receiving.desired, runner == nil else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "蓝牙名称"
+        alert.informativeText = "其他设备搜索蓝牙时显示的名称，下次开启接收时生效。最多 64 个 UTF-8 字节（中文通常每字 3 字节）；留空恢复默认。改名后，Windows 等设备可能需要删除旧配对再重新搜索。"
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
+        field.stringValue = bluetoothName
+        field.placeholderString = "Mac Switch Speaker"
+        field.setAccessibilityLabel("蓝牙名称")
+        alert.accessoryView = field
+        alert.addButton(withTitle: "保存"); alert.addButton(withTitle: "取消")
+        alert.window.initialFirstResponder = field
+        while true {
+            RunLoop.main.perform(inModes: [.modalPanel]) {
+                NSApp.activate(ignoringOtherApps: true)
+                alert.window.makeKeyAndOrderFront(nil)
+                alert.window.makeFirstResponder(field)
+                field.selectText(nil)
+            }
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            let name = field.stringValue.components(separatedBy: CharacterSet.controlCharacters.union(.newlines))
+                .joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+            if name.contains("00:00:00:00:00:00") {
+                alert.informativeText = "名称中不能包含蓝牙地址占位符，请换一个名称。"
+                continue
+            }
+            if name.utf8.count > 64 {
+                alert.informativeText = "名称过长，请缩短到 64 个 UTF-8 字节以内（中文通常每字 3 字节）。"
+                continue
+            }
+            // An automation request may have started reception while the dialog was open.
+            guard receiving.phase == .off, !receiving.desired else { return }
+            if name.isEmpty { settings.removeObject(forKey: "bluetoothName") }
+            else { settings.set(name, forKey: "bluetoothName") }
+            updateStatus();return
+        }
+    }
     @objc private func renameSource() {
         guard let address = sources.first?["address"] as? String else { return }
         menu.cancelTrackingWithoutAnimation()
@@ -666,7 +727,7 @@ final class BluetoothMixerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, 
         process.executableURL = resources.appendingPathComponent("session-supervisor")
         process.arguments = ["--run", resources.path, support.path]
         process.standardInput = incoming; process.standardOutput = outgoing; process.standardError = outgoing
-        process.environment = ProcessInfo.processInfo.environment.merging(["LC_ALL": "en_US.UTF-8", "SHENGQIAO_ALLOW_PAIRING": pairing ? "1" : "0"]) { _, new in new }
+        process.environment = ProcessInfo.processInfo.environment.merging(["LC_ALL": "en_US.UTF-8", "SHENGQIAO_BLUETOOTH_NAME": bluetoothName, "SHENGQIAO_ALLOW_PAIRING": pairing ? "1" : "0"]) { _, new in new }
         let decoder = OutputLines(), identifier = UUID()
         sessionID = identifier; input = incoming.fileHandleForWriting; runner = process
         // Finish consuming all events before a successful stop may be acknowledged.
@@ -788,7 +849,7 @@ final class BluetoothMixerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, 
     private func controlResult(ok: Bool = true, code: String? = nil) -> [String: Any] {
         var result: [String: Any] = ["ok": ok, "state": phase, "receiving": receiving.phase == .on && ready,
             "requested": receiving.desired, "ready": ready, "running": true,
-            "sources": sources.count, "connectionLimit": 1, "switchingPolicy": "newestWins", "lanState": lan.state, "version": "2.0.12a"]
+            "sources": sources.count, "connectionLimit": 1, "switchingPolicy": "newestWins", "lanState": lan.state, "version": "2.0.13", "bluetoothName": bluetoothName]
         if !lan.metrics.isEmpty { result["lanMetrics"] = lan.metrics }
         if let source = sources.first {
             result["bluetoothMetrics"] = source.filter { Self.sourceFields.contains($0.key) && $0.value is NSNumber }
@@ -825,8 +886,8 @@ final class BluetoothMixerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, 
     @objc private func showLogs() { NSWorkspace.shared.open(logs.appendingPathComponent("receiver.log")) }
     @objc private func showHelp() {
         NSApp.activate(ignoringOtherApps: true)
-        let alert = NSAlert(); alert.messageText = "声桥 2.0.12a"
-        alert.informativeText = "实心图标表示声桥已接管蓝牙。只用局域网时保持空心，一般在静音 3 秒后释放输出，启动较慢的设备会等 16 秒。\n\n蓝牙和 Windows 可以同时播放，各自调节音量。整体音量用 Mac 系统控制。\n\n开启蓝牙接收后，在音源的蓝牙设置连接 Mac Switch Speaker。一次只接收一个蓝牙音源。新设备连接时自动断开旧设备并接管声音，无需操作 Mac。可以记住多台设备。关闭“蓝牙设置”里的“允许新蓝牙设备配对”后，已信任设备仍可重连。新设备首次连接需要先允许配对。\n\n“断开后自动关闭蓝牙接收”默认开启。最后一台音源断开 20 秒后恢复系统蓝牙，等待期间可以重连。配对保存在本机。接收期间系统蓝牙耳机、键鼠会断开，关闭或退出后恢复。\n\n感觉声音积压时，可在“蓝牙设置”点“刷新蓝牙音频缓冲”，保留连接并丢弃旧声音。起播缓冲为 32 毫秒。快速输出时，声桥会根据声音到达的节奏自动调节缓冲。蓝牙传输本身仍有延迟。\n\n在“局域网设置”中导出私人配对包，传到 Windows，完整解压并运行 Shengqiao.exe。确认后登录自动连接。安装完请删除配对包。Mac 端可在局域网设置里启用登录启动。局域网输出优先使用已有多输出设备。Windows 端更新到 2.0.12a 后，5.1 和 7.1 会自动混成立体声。\n\n两路音量过大时请分别调低。系统更新可能影响此原生接口的兼容性。"
+        let alert = NSAlert(); alert.messageText = "声桥 2.0.13"
+        alert.informativeText = "实心图标表示声桥已接管蓝牙。只用局域网时保持空心，一般在静音 3 秒后释放输出，启动较慢的设备会等 16 秒。\n\n蓝牙和 Windows 可以同时播放。在声桥调节蓝牙音量，在 Windows 端调节电脑声音。整体音量用 Mac 系统控制。\n\n开启蓝牙接收后，在音源的蓝牙设置连接“\(bluetoothName)”。关闭蓝牙接收后，可在“蓝牙设置”里修改蓝牙名称。一次只接收一个蓝牙音源。新设备连接时自动断开旧设备并接管声音，无需操作 Mac。可以记住多台设备。关闭“蓝牙设置”里的“允许新蓝牙设备配对”后，已信任设备仍可重连。新设备首次连接需要先允许配对。\n\n“断开后自动关闭蓝牙接收”默认开启。最后一台音源断开 20 秒后恢复系统蓝牙，等待期间可以重连。配对保存在本机。接收期间系统蓝牙耳机、键鼠会断开，关闭或退出后恢复。\n\n感觉声音积压时，可在“蓝牙设置”点“刷新蓝牙音频缓冲”，保留连接并丢弃旧声音。起播缓冲为 32 毫秒。快速输出时，声桥会根据声音到达的节奏自动调节缓冲。蓝牙传输本身仍有延迟。\n\n在“局域网设置”中导出私人配对包，传到 Windows，完整解压并运行 Shengqiao.exe。确认后登录自动连接。安装完请删除配对包。Mac 端可在局域网设置里启用登录启动。局域网输出优先使用已有多输出设备。Windows 端更新到 2.0.12a 后，5.1 和 7.1 会自动混成立体声。\n\n两路音量过大时请分别调低。系统更新可能影响此原生接口的兼容性。"
         alert.addButton(withTitle: "知道了"); alert.runModal()
     }
     @objc private func quitApp() { NSApp.terminate(nil) }

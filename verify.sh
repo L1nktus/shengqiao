@@ -11,6 +11,7 @@ xcrun clang -O2 -Wall -Wextra -Werror -DMIXER_NO_AUDIO mixer.c pacing_test.c -o 
 xcrun clang -O2 -Wall -Wextra -Werror -DMIXER_NO_AUDIO mixer.c bluetooth_burst_test.c -o ./build/bluetooth-burst-test
 ./build/bluetooth-burst-test
 ./build/receiver-policy-test
+./build/receiver-control-test
 python3 pairing_test.py ./build
 python3 supervisor_test.py ./build/session-supervisor
 xcrun swiftc -swift-version 5 -parse-as-library ReceivingControl.swift ReceivingControlTests.swift -o ./build/receiving-control-test

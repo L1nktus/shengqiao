@@ -3,6 +3,7 @@
 #include "btstack.h"
 #include "btstack_run_loop_posix.h"
 #include "receiver.h"
+#include "bluetooth_name.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -31,6 +32,9 @@ static void disconnect(uint16_t handle){
 }
 int main(void){
     btstack_memory_init();btstack_run_loop_init(btstack_run_loop_posix_get_instance());hci_init(&transport,NULL);
+    char longest[BLUETOOTH_NAME_MAX_BYTES+1];
+    memset(longest,'x',sizeof(longest)-1);longest[sizeof(longest)-1]=0;
+    assert(bluetooth_name_set(longest)==0);
     assert(receive_packet);assert(receiver_init("synthetic speaker")==0);
     assert(btstack_linked_list_count(avdtp_get_stream_endpoints())==1);
     request(a,HCI_LINK_TYPE_SCO);assert(connections()==0);

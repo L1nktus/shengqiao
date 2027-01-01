@@ -113,7 +113,6 @@ struct LANTests {
         let lan = LANControl(settings:settings,support:dir)
         let menu = NSMenu()
         lan.addReceiver(to:menu)
-        lan.addVolume(to:menu)
         lan.addSettings(to:menu)
         lan.start()
         precondition(lan.state=="off" && !lan.active)

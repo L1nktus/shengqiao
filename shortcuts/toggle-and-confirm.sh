@@ -29,7 +29,7 @@ receiving=$(field "$actual" receiving)
 ready=$(field "$actual" ready)
 requested=$(field "$actual" requested)
 if [ "$expected" = true ] && [ "$requested" = true ] && [ "$state" = on ] && [ "$receiving" = true ] && [ "$ready" = true ]; then
-    printf '音频接收已开启\n已核对：Mac Switch Speaker 已就绪，可连接 Switch 或电脑播放。\n'
+    printf '音频接收已开启\n已核对：蓝牙接收已就绪，可连接 Switch 或电脑播放。\n'
 elif [ "$expected" = false ] && [ "$requested" = false ] && [ "$state" = off ] && [ "$receiving" = false ] && [ "$ready" = false ]; then
     printf '音频接收已关闭\n已核对：接收已停止，系统蓝牙已恢复到接收前的状态。\n'
 else

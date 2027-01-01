@@ -1,3 +1,13 @@
+# 声桥 2.0.13 · 2027-01-01
+
+基于 2.0.12a 整合 [lxhtt 的 PR #1](https://github.com/L1nktus/shengqiao/pull/1)。保留当前单音源接管、配对开关、独立局域网接收、原有的补音统计。控制与音频通道按设备地址关联，先到的音量只应用于同一设备。最后一条通道释放时清理，悬停蓝牙音量标签查看控制状态。
+
+蓝牙名称在关闭接收时修改，下一次启动由菜单经监督进程传入。名称限制为 1 至 64 个 UTF-8 字节。拦截 BTstack 会展开为本机蓝牙地址的全零地址占位符，启动日志过滤广播名称。用真实协议栈和模拟传输测试最长名称。服务记录缓冲留出额外空间。
+
+Mac 菜单移除 Windows 音量滑块，向接收助手固定传入 100，不再读取旧的 lan.volume。保留旧偏好供回退使用。Windows 发送端与 2.0.12a 相同。
+
+音量回归测试在 2.0.12a 的 receiver.c 上因先到的控制通道未登记而失败。整合后，模拟两种顺序、静音、按键、重连、其他设备及失效控制编号，检查实际 PCM 振幅。receiver-control-test 另用 AddressSanitizer 和 UndefinedBehaviorSanitizer 运行通过。未启动真实蓝牙接收，未验证真机音量按键、改名缓存和断线重连。
+
 # 声桥 2.0.12a · 2027-01-01
 
 在本地 2.0.12 候选版上更新 Windows 发送端。旧版只使用前三路。新版按 WAVEFORMATEXTENSIBLE 的 dwChannelMask 从低位到高位分配声道。缺失或位数不符时按常见布局推断，非标准顺序可能定位有误。前左右原幅，中置向两边、侧后向同侧各乘 1/√2，低频效果向两边各乘 0.25，后中及未知位置各乘 0.5。单声道及双声道沿用旧路径。多声道重采样后左右联动限峰，即时衰减，恢复时间常数约 100 毫秒。可能短暂压低响度，无法保留独立前后定位。传输仍为每包 5 毫秒、48 kHz、16 位立体声。
@@ -397,6 +407,7 @@ The original deployment-only helper is intentionally omitted from this public re
 
 ```sh
 ./build/mixer-test
+./build/receiver-control-test
 python3 supervisor_test.py ./build/session-supervisor
 xcrun swiftc -swift-version 5 -parse-as-library ReceivingControl.swift ReceivingControlTests.swift -o ./build/receiving-control-test
 ./build/receiving-control-test
@@ -412,6 +423,10 @@ Pairing tests must use a fresh temporary directory and synthetic keys only. Run 
 `bluetooth-mixer-engine --check` only verifies that a built-in output device exists. Do not directly start the engine: use the app/supervisor, which owns and restores the controller state.
 
 ## Architecture and compatibility
+
+- Receiver volume state is keyed by Bluetooth address and shared by A2DP and AVRCP, which may establish in either order. A volume command arriving before audio configuration is retained, and either profile may reconnect without losing a surviving profile's association. Both absolute-volume commands and volume-up/down button presses adjust the received PCM independently of the macOS system volume. Target notifications are initialized to the retained volume when AVRCP connects.
+- `receiver-control-test` uses the production receiver callbacks, vendored event layouts, fake BTstack/library boundaries and the real PCM mixer. It covers both profile orders, early volume, mute/max, relative press/release and clamps, an unrelated control ID, profile reconnection, and actual PCM output amplitude. It does not test real over-the-air negotiation or certify Windows, Android, iOS or Switch compatibility. The original receiver fails the AVRCP-before-A2DP regression. The contributor reported Windows/MSVC C11 tests with a test-only SRWLOCK adapter. The integrated app was also built on macOS. Hardware behavior remains unverified.
+- The menu's Bluetooth-name setting is saved in UserDefaults and passed through the supervisor's inherited environment as `SHENGQIAO_BLUETOOTH_NAME`. The engine validates 1–64 UTF-8 bytes with no control characters before startup and uses the same stable buffer for GAP local name, EIR complete local name and A2DP SDP service name. The ready event JSON-escapes the configured name. Editing is enabled only with reception off; changes take effect at the next start. Remote operating systems may cache names until their pairing is removed and recreated.
 
 - UI communicates with a broker via stdin/stdout JSON; a separate guardian holds the exclusive file lock and controls restoration. Broker disappearance, EOF and missed heartbeats end the engine; there is no five-minute session timeout.
 - HCI/ACL channels are looked up dynamically in IORegistry. `native_channel.c` uses the private Skywalk channel ABI; no guessed kernel offsets, system binary patches, SIP changes or daemon unloads.

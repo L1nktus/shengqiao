@@ -1,5 +1,7 @@
 # 声桥 — Shengqiao
 
+**2.0.13** Includes [@lxhtt’s contribution #1](https://github.com/L1nktus/shengqiao/pull/1) for AVRCP-first volume control and custom Bluetooth names. The Mac menu no longer attenuates Windows audio. Lower system volume before playback if you previously muted or reduced this slider. The Windows sender stays at 2.0.12a.
+
 **2.0.12a** On an already paired PC, exit the tray app and run Shengqiao-Update-2.0.12a.exe from the standalone update. Pairing and login settings are preserved. The sender folds side and rear channels into stereo for both speakers and headphones. Updating only the Mac cannot recover channels discarded by an older sender.
 
 **2.0.12** A damaged Bluetooth trust list now triggers a warning. New pairing stays under your control. With reception off, use 蓝牙设置 → 管理已记住的设备 to reset damaged files after confirmation. If shutdown times out, the menu stops waiting and asks you to check system Bluetooth. Mac update only.
@@ -44,7 +46,7 @@
 
 Use a Mac as a Bluetooth audio receiver and play audio from Nintendo Switch / Switch 2 and other Bluetooth audio sources through the Mac's speakers.
 
-The project started with a simple need: a docked Switch 2 was connected to a monitor without speakers, and the user wanted to hear game audio through a Mac. The current version is **2.0.12a**, with single-source Bluetooth playback and automatic takeover by a newly connected device.
+The project started with a simple need: a docked Switch 2 was connected to a monitor without speakers, and the user wanted to hear game audio through a Mac. The current version is **2.0.13**, with single-source Bluetooth playback and automatic takeover by a newly connected device.
 
 ## AI-assisted development and maintenance
 
@@ -65,9 +67,15 @@ Dependencies include BTstack under personal/noncommercial terms. See the license
 - A menu bar control for receiving SBC / A2DP audio. By default, system Bluetooth is restored 20 seconds after the last audio source disconnects. This option can be turned off in the menu.
 - Single-source Bluetooth playback: a newly connected device replaces the previous audio source without requiring a manual disconnect on the Mac.
 - Volume, mute, device aliases, and an “Allow new device pairing” option. Trusted devices can reauthenticate when new pairing is disabled.
+- Source-side AVRCP volume adjusts the received PCM without changing the Mac system volume, using absolute volume or volume-up/down commands.
+- With reception off, use the “蓝牙名称…” menu item to save the Bluetooth name advertised at the next start.
 - Local control commands for an existing SSH / iOS Shortcuts setup. The app does not enable SSH or configure credentials automatically.
 
 Normal app launch starts with Bluetooth reception off. The controller is taken over only after the user explicitly enables reception. The Mac must remain awake. Publishing this source does not change reception or system settings on the original machine.
+
+The Bluetooth name accepts up to 64 UTF-8 bytes, including Chinese text. Leaving it empty restores `Mac Switch Speaker`. Unlike a local device alias, this changes the advertised receiver name. Windows and other sources may cache the old name until the pairing is removed and recreated.
+
+Hover over the Bluetooth volume label to see the control connection and volume. Source volume, the Bluetooth slider and macOS volume all affect playback. Device behavior still requires hardware validation.
 
 ## Windows audio
 
@@ -92,6 +100,7 @@ Building creates the app without installing it or taking over Bluetooth. When re
 ```sh
 ./build/mixer-test
 ./build/receiver-policy-test
+./build/receiver-control-test
 python3 pairing_test.py ./build
 python3 supervisor_test.py ./build/session-supervisor
 ```

@@ -101,7 +101,6 @@ final class LANControl: NSObject, NSMenuDelegate {
     private let repair = NSMenuItem(title: "修复 Windows 配对文件权限…", action: #selector(repairKey), keyEquivalent: "")
     private let forget = NSMenuItem(title: "撤销 Windows 配对…", action: #selector(revoke), keyEquivalent: "")
     private let login = NSMenuItem(title: "登录时启动声桥", action: #selector(toggleLogin), keyEquivalent: "")
-    private let slider = SliderRow(title: "Windows 音量", minimum: 0, maximum: 100, value: 100)
     private var timer: Timer?
     private var task: Process?
     private var writer: FileHandle?
@@ -127,12 +126,6 @@ final class LANControl: NSObject, NSMenuDelegate {
         self.settings = settings
         keyURL = support.appendingPathComponent("windows.pair")
         super.init()
-        settings.register(defaults: ["lan.volume": 100])
-        slider.update(settings.double(forKey: "lan.volume"))
-        slider.changed = { [weak self] value in
-            self?.settings.set(Int(value.rounded()), forKey: "lan.volume")
-            self?.send()
-        }
     }
 
     func addReceiver(to menu: NSMenu) {
@@ -140,12 +133,6 @@ final class LANControl: NSObject, NSMenuDelegate {
         row.attach(to: toggle)
         menu.addItem(toggle)
         row.update(on: enabled && paired, status: statusTitle)
-    }
-
-    func addVolume(to menu: NSMenu) {
-        let item = NSMenuItem()
-        item.view = slider
-        menu.addItem(item)
     }
 
     func addSettings(to menu: NSMenu) {
@@ -442,7 +429,7 @@ final class LANControl: NSObject, NSMenuDelegate {
     }
     private func send(_ secret: Data? = nil) {
         guard let writer = writer else { return }
-        var cmd: [String: Any] = ["Volume": settings.integer(forKey: "lan.volume"), "Device": Int(selected?.id ?? 0), "UID": selected?.uid ?? ""]
+        var cmd: [String: Any] = ["Volume": 100, "Device": Int(selected?.id ?? 0), "UID": selected?.uid ?? ""]
         if let secret = secret { cmd["Key"] = secret.base64EncodedString() }
         do {
             var data = try JSONSerialization.data(withJSONObject: cmd)
